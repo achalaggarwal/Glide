@@ -50,10 +50,85 @@ final class RemotePairingTests: XCTestCase {
     func testTimeoutBeforeAndAfterTheBluetoothLinkAreDifferent() {
         let connecting = Phase.connecting(.a2540)
         let linked = Phase.waitingForButtons(.a2540)
-        XCTAssertEqual(connecting.timeout?.result, .connectionFailed(.a2540))
+        XCTAssertEqual(connecting.timeout?.seconds, 30)
+        XCTAssertEqual(connecting.timeout?.result, .connectionTimedOut(.a2540))
+        XCTAssertNotEqual(connecting.timeout?.result, connecting.failure(nil))
         XCTAssertEqual(linked.timeout?.result, .noButtons(.a2540))
         XCTAssertFalse(connecting.canSelect)
         XCTAssertFalse(linked.canSelect)
+    }
+
+    func testDuplicateRecordsRefreshAvailabilityButPartialResponsesDoNot() throws {
+        var scan = RemotePairing.Scan()
+        let id = UUID()
+        let start = ContinuousClock.now
+        let seen = try XCTUnwrap(scan.observe(id: id, data: advertisement, connectable: true, at: start))
+        XCTAssertEqual(scan.observe(id: id, data: advertisement, connectable: true, at: start + .seconds(4)), seen)
+        XCTAssertEqual(scan.observe(id: id, data: nil, connectable: true, at: start + .seconds(8)), seen)
+        scan.expire(at: start + .seconds(8))
+        XCTAssertEqual(scan.candidates, [seen])
+        XCTAssertNil(scan.select(id, at: start + .seconds(9)))
+        XCTAssertTrue(scan.candidates.isEmpty)
+        XCTAssertNil(scan.observe(id: id, data: nil, connectable: true, at: start + .seconds(10)))
+    }
+
+    func testStaleSightingsCannotSupplyMissingConnectabilityOrModel() throws {
+        var scan = RemotePairing.Scan()
+        let id = UUID()
+        let start = ContinuousClock.now
+        _ = scan.observe(id: id, data: advertisement, connectable: true, at: start)
+        let later = start + .seconds(10)
+        XCTAssertNil(scan.observe(id: id, data: nil, connectable: true, at: later))
+        let record = try XCTUnwrap(scan.observe(id: id, data: advertisement, connectable: nil, at: later))
+        XCTAssertFalse(record.canConnect)
+        XCTAssertNil(scan.select(id, at: later))
+    }
+
+    func testSelectionUsesOnlyMostRecentPeripheralForSamePairingIdentity() throws {
+        var scan = RemotePairing.Scan()
+        let first = UUID(), next = UUID()
+        let start = ContinuousClock.now
+        _ = scan.observe(id: first, data: advertisement, connectable: true, at: start)
+        let latest = try XCTUnwrap(scan.observe(id: next, data: advertisement, connectable: true, at: start))
+        XCTAssertEqual(scan.candidates, [latest])
+        XCTAssertNil(scan.select(first, at: start))
+        XCTAssertEqual(scan.select(next, at: start), latest)
+    }
+
+    func testOneRetryRequiresNewIdentifierSameRemoteAndConnectableAdvertisement() throws {
+        var scan = RemotePairing.Scan()
+        let first = UUID(), next = UUID()
+        let start = ContinuousClock.now
+        let original = try XCTUnwrap(scan.observe(id: first, data: advertisement, connectable: true, at: start))
+        XCTAssertFalse(scan.acceptReplacement(original))
+        XCTAssertEqual(scan.select(first, at: start), original)
+        XCTAssertFalse(scan.acceptReplacement(original))
+        var collision = advertisement
+        collision[8] ^= 1
+        let other = try XCTUnwrap(Candidate(id: UUID(), data: collision, connectable: true, previous: nil))
+        XCTAssertEqual(other.advertisement.addressSuffix, original.advertisement.addressSuffix)
+        XCTAssertNil(scan.observe(id: other.id, data: collision, connectable: true, at: start))
+        XCTAssertFalse(scan.acceptReplacement(other))
+        let partial = try XCTUnwrap(scan.observe(id: next, data: advertisement, connectable: false, at: start))
+        XCTAssertFalse(scan.acceptReplacement(partial))
+        let fresh = try XCTUnwrap(scan.observe(id: next, data: nil, connectable: true, at: start + .seconds(1)))
+        XCTAssertTrue(scan.acceptReplacement(fresh))
+        XCTAssertNil(scan.retryTarget)
+        XCTAssertFalse(scan.acceptReplacement(original))
+    }
+
+    func testNoAutomaticRetryForFirstGenerationOrCancelledSearch() throws {
+        var scan = RemotePairing.Scan()
+        let id = UUID()
+        let firstGeneration = Data([0x4C, 0, 0x8A, 7, 0x66, 2, 1, 2, 3, 4, 5])
+        _ = scan.observe(id: id, data: firstGeneration, connectable: true, at: .now)
+        XCTAssertNotNil(scan.select(id, at: .now))
+        XCTAssertNil(scan.retryTarget)
+        _ = scan.observe(id: id, data: advertisement, connectable: true, at: .now)
+        XCTAssertNotNil(scan.select(id, at: .now))
+        let late = try XCTUnwrap(scan.observe(id: UUID(), data: advertisement, connectable: true, at: .now))
+        scan = RemotePairing.Scan()
+        XCTAssertFalse(scan.acceptReplacement(late))
     }
 
     func testOnlyAnExplicitBluetoothErrorIndicatesLostPairing() {

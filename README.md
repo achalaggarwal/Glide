@@ -4,7 +4,7 @@ Use your Siri Remote as a mouse and shortcut controller for your Mac. Glide live
 
 ## Download for macOS
 
-1. Open **Releases** on GitHub and download **Glide-0.3.2-macOS.zip**. The same download works on Apple silicon and Intel Macs running macOS 14 or later.
+1. Open **Releases** on GitHub and download **Glide-0.3.3-macOS.zip**. The same download works on Apple silicon and Intel Macs running macOS 14 or later.
 2. Unzip it, move **Glide.app** to **Applications**, then open it.
 3. Choose **Pair…** in Glide and follow the [connection steps](#connect-a-remote).
 
@@ -18,12 +18,12 @@ This build is ad hoc signed and has not been notarized by Apple. macOS may block
 | --- | --- | --- |
 | Siri Remote (1st generation) | A1513, glass Touch surface | Primary development device |
 | Siri Remote (1st generation) | A1962, white ring around Menu | Recognized by Glide. Hardware validation welcome |
-| Siri Remote (2nd generation) | A2540, Lightning | Experimental |
+| Siri Remote (2nd generation) | A2540, Lightning | Discovery confirmed. Pairing and input unverified |
 | Siri Remote (3rd generation) | A2854, USB-C | Experimental |
 | Siri Remote (4th generation) | A3592, USB-C and Find My | Experimental. Requires macOS 27.2.1 or later |
 | Apple Remote | Infrared models | Unsupported |
 
-Glide matches the five Bluetooth product IDs in the macOS 27.3 Apple Bluetooth Remote driver. The clickpad models have synthetic test coverage and await physical testing in Glide. The A3592 match to `0x0316` is inferred from the driver. See [Apple’s identification guide](https://support.apple.com/en-us/103233) and [Remote Buddy’s macOS support table](https://www.iospirit.com/products/remotebuddy/hardware/apple-siri-remote/).
+Glide matches the five Bluetooth product IDs in the macOS 27.3 Apple Bluetooth Remote driver. Tests simulate clickpad input. The A3592 match to `0x0316` is inferred from the driver. See [Apple’s identification guide](https://support.apple.com/en-us/103233) and [Remote Buddy’s macOS support table](https://www.iospirit.com/products/remotebuddy/hardware/apple-siri-remote/).
 
 Glide works with one remote at a time and targets macOS 14 or later. For either 1st-generation model on macOS 15, use 15.4 or later for driver support. The [trackpad and battery indicator](#private-macos-interfaces) depend on undocumented macOS interfaces. The Siri button is remappable. Glide does not capture audio.
 
@@ -41,7 +41,7 @@ There are no external Swift package dependencies, drivers or privileged helpers.
 ## Connect a remote
 
 1. Open **Pair…**. If the remote was paired with Apple TV, you can choose **Previously paired with Apple TV?** for a walkthrough. For a direct search, click **Find Remote**. Allow Bluetooth access if prompted. You can also choose **Bluetooth Settings…** to pair through macOS. Skip pairing if Glide already shows your remote.
-2. Wait for **Looking for Siri Remotes…**. Near your Mac, hold **Menu + Volume Up** (1st generation) or **Back + Volume Up** (2nd generation or later) for five seconds. Click **Connect** beside your remote. Accept the macOS pairing request if it appears.
+2. Wait for **Looking for Siri Remotes…**. Near your Mac, hold **Menu + Volume Up** (1st generation) or **Back + Volume Up** (2nd generation or later) for about five seconds. Click **Connect** as soon as your remote appears, then release the buttons. If Glide prompts you while connecting, hold **Back + Volume Up** again for five seconds. Accept the macOS pairing request if it appears.
 3. Click **Allow Accessibility…**. In **System Settings → Privacy & Security → Accessibility**, enable Glide so it can send keyboard and mouse events. If macOS requests Input Monitoring, allow it for Glide and reopen the app.
 4. Open **Test**. Press the buttons and slide a finger across the touch surface. Glide highlights each input and suppresses mapped actions while this tab is active. Skip Power to avoid putting the Mac to sleep. Return to **Buttons** to control the Mac.
 
@@ -57,9 +57,9 @@ If you choose to reset, hold **TV + Volume Down** for five seconds, release both
 
 Glide looks for the remote’s model in its Bluetooth pairing broadcast. If you plug the remote into the Mac with a data cable before opening **Pair…**, Glide can show the model and last four serial characters. Unplug the cable before retrying wireless pairing. USB identification alone does not pair the remote.
 
-Glide searches for 45 seconds once Bluetooth is ready. Identified remotes stay on screen after the search ends. If yours is missing or unavailable, temporarily unplug the Apple TV from power, click **Try Again** and repeat the button combination during the search. [Remote Buddy’s Mac pairing guide](https://www.iospirit.com/support/faqs/remotebuddy/siri-remote/problems-pairing-siri-remote-with-macos) explains why a nearby Apple TV can interfere.
+Glide searches for 45 seconds once Bluetooth is ready. Remotes disappear five seconds after their last broadcast, even if the search has ended. If yours is missing or unavailable, temporarily unplug Apple TV from power, click **Try Again** and repeat the button combination during the search. [Remote Buddy’s Mac pairing guide](https://www.iospirit.com/support/faqs/remotebuddy/siri-remote/problems-pairing-siri-remote-with-macos) explains how a nearby Apple TV can interfere.
 
-If Glide finds the remote but cannot connect or macOS never enables its buttons, open **Bluetooth Settings… → Nearby Devices**. Match the address or serial number ending shown in Glide. Avoid guessing between unnamed devices. If needed, follow [Apple’s restart instructions](https://support.apple.com/en-us/102569). You may need to pair it with Apple TV again.
+Glide waits up to 30 seconds for a Bluetooth connection. If the attempt times out or macOS never enables the buttons, open **Bluetooth Settings… → Nearby Devices**. Look for the address or serial number ending shown in Glide. Avoid guessing between unnamed devices. If needed, follow [Apple’s restart instructions](https://support.apple.com/en-us/102569). You may need to pair the remote with Apple TV again.
 
 ## Controls
 
@@ -128,7 +128,9 @@ Missing symbols disable the affected feature. A macOS update can also change the
 
 ## Privacy
 
-Glide has no account, network client or analytics. **Find Remote** uses CoreBluetooth for up to 45 seconds and filters nearby broadcasts locally. Only selecting **Connect** starts a connection attempt. Glide requests the standard product ID and battery level so macOS can handle any required pairing. The search stops on connection attempt, cancellation, or timeout. Glide does not save Bluetooth identifiers or read system logs. It saves mappings as plain text in `~/Library/Application Support/Glide/settings.json`. Avoid storing credentials there. If the file cannot be read, Glide disables saving to preserve it.
+Glide has no account, network client or analytics. **Find Remote** filters Bluetooth broadcasts locally. Only **Connect** starts a connection attempt. For clickpad models, Glide keeps scanning while the connection is pending. If the Bluetooth identifier changes, Glide can retry once when both the model and the full six-byte address in the pairing broadcast match the selected remote. The visible address ending alone is insufficient.
+
+Glide requests the standard product ID and battery level so macOS can handle pairing. It does not save Bluetooth identifiers or read system logs. It saves mappings as plain text in `~/Library/Application Support/Glide/settings.json`. Avoid storing credentials there. If the file cannot be read, Glide disables saving to preserve it.
 
 Glide runs outside the App Sandbox. Mapped commands execute as your user through `/bin/zsh -c` from your home folder. Commands, URLs, apps and Shortcuts can access files or the network. Review any shared mappings before using them.
 

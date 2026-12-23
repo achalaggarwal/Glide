@@ -116,9 +116,16 @@ struct PairRemoteView: View {
             Text("Allow Bluetooth access if macOS asks.")
         case .connecting(let remote):
             progress("Connecting to \(remote.generation.name)…")
+            if pairing.repeatHold {
+                Text("Release both buttons, then hold **Back + Volume Up** again for 5 seconds near your Mac.")
+            }
         case .waitingForButtons(let remote):
             progress("Waiting for macOS to enable \(remote.modelNumber)’s buttons…")
             Text("Accept the Bluetooth pairing request if it appears.")
+        case .connectionTimedOut(let remote):
+            Text("Glide found \(remote.modelNumber), but your Mac didn’t connect within 30 seconds.")
+            Text("Unplug any nearby Apple TV from power. Choose Try Again and click Connect as soon as the remote appears.")
+            guideButton
         case .connectionFailed(let remote):
             Text("Glide found \(remote.modelNumber). The Bluetooth connection failed.")
             settingsInstructions
@@ -157,7 +164,7 @@ struct PairRemoteView: View {
                 holdInstructions
                 guideButton
             } else {
-                Text("Glide couldn’t identify a Siri Remote nearby.").font(.headline)
+                Text("No Siri Remote is available to connect.").font(.headline)
                 guideButton
             }
         }
@@ -240,7 +247,7 @@ struct PairRemoteView: View {
 
     @ViewBuilder private var action: some View {
         switch pairing.phase {
-        case .ready, .finished, .denied, .bluetoothOff, .connectionFailed, .noButtons, .settings, .unavailable,
+        case .ready, .finished, .denied, .bluetoothOff, .connectionTimedOut, .connectionFailed, .noButtons, .settings, .unavailable,
              .disconnected, .pairingRemoved:
             Button(pairing.phase == .ready ? "Find Remote" : "Try Again") {
                 pairing.search()

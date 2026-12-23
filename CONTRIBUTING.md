@@ -36,7 +36,9 @@ Include the remote model, macOS version, reproduction steps and expected behavio
 
 Check **Pair…** with and without a charging cable. Opening the sheet alone must not request Bluetooth access. Check **Find Remote**, cancellation, retry, and the **Bluetooth Settings…** route with discovery denied. Confirm that an unnamed matching remote appears and unrelated devices stay hidden. A cable or a CoreBluetooth link alone must never count as a working button connection. Use invented serial numbers and addresses in tests.
 
-Check that the 45-second search starts after permission is granted. A late match should remain selectable when scanning stops. Distinguish a remote that never appeared, an unavailable remote, a failed connection, a dropped connection and a connected remote whose buttons macOS has yet to enable. A different model or a failure to open the button interface should keep the sheet open.
+Check that the 45-second search starts after permission is granted. Repeat broadcasts should refresh a row. It should expire five seconds after the last sighting, even after scanning stops. Distinguish Glide’s 30-second timeout from an explicit Bluetooth failure, a dropped connection, and a connection still waiting for macOS to enable buttons. A different model or a failure to open the button interface should keep the sheet open.
+
+While a clickpad connection is pending, simulate a new CoreBluetooth identifier with the same model and full six-byte pairing address. Verify exactly one retry. A matching suffix alone, a different model, or a broadcast after cancellation must never trigger a retry.
 
 Check **Previously paired with Apple TV?** with **Skip Reset** and **Buttons Released**. You can test the countdown without physically resetting a remote. Back out or cancel mid-countdown, then reopen the guide. No timer should start discovery. Only **Find Remote** starts the guided search. After a successful connection, verify **Test Buttons** opens **Test** with output suppressed. Direct pairing should still dismiss the sheet automatically.
 
