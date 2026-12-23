@@ -1,0 +1,55 @@
+# Contributing to Glide
+
+## Working locally
+
+Open `Package.swift` in Xcode or run these commands on macOS.
+
+```sh
+swift test
+./Scripts/build.sh
+dist/Glide.app/Contents/MacOS/Glide --diagnose
+dist/Glide.app/Contents/MacOS/Glide --benchmark
+```
+
+Quit the running app before replacing it. Tests exercise synthetic input and inspect generated Quartz events in memory. A paired remote is optional for the automated tests.
+
+The diagnostic checks Accessibility, touch framework symbols, matching HID interfaces and remote battery levels without claiming the remote. A terminal process may report a different permission state from the running app. The benchmark constructs events in memory and excludes Bluetooth transport, scheduling and system event delivery.
+
+## Local signing
+
+The default ad hoc signature is specific to the build. macOS can ask for Accessibility permission again after a code change. Use the same signing identity, bundle identifier and app location to help macOS recognize successive builds. See [Apple’s code signing requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/).
+
+Run `security find-identity -v -p codesigning` to list usable identities. To use one for this checkout, put its certificate fingerprint on one line in `.glide-sign-identity`. You can also set `GLIDE_SIGN_IDENTITY` for a single build. The environment variable takes precedence. A new signing identity can require a fresh approval.
+
+The default bundle identifier is `local.glide.remote`. An existing checkout can keep its old identifier by placing it in `.glide-bundle-id`. Both local files are ignored by Git and excluded from source archives. Neither file needs a private key or password.
+
+## Code map
+
+- [GlideCore](Sources/GlideCore) translates button reports and touch samples into actions. Keep timing and gesture decisions testable independently of macOS.
+- [Glide](Sources/Glide) owns the menu bar app, settings, device lifecycle and output. Keep file reads, process launches and app lookups off the per-frame input path.
+- [RemotePairing](Sources/Glide/RemotePairing.swift) owns the temporary CoreBluetooth search. [RemoteAdvertisement](Sources/GlideCore/RemoteAdvertisement.swift) matches manufacturer records. [RemoteReader](Sources/Glide/RemoteReader.swift) detects the macOS button interface independently of the scan.
+- [TouchBridge](Sources/TouchBridge) isolates the private multitouch interface. Check for unavailable symbols and keep button handling independent of touch and battery updates.
+
+## Testing changes
+
+Include the remote model, macOS version, reproduction steps and expected behavior in bug reports. Remove app names, file paths, commands and personal mappings before sharing diagnostics.
+
+Check **Pair…** with and without a charging cable. Opening the sheet alone must not request Bluetooth access. Check **Find Remote**, cancellation, retry, and the **Bluetooth Settings…** route with discovery denied. Confirm that an unnamed matching remote appears and unrelated devices stay hidden. A cable or a CoreBluetooth link alone must never count as a working button connection. Use invented serial numbers and addresses in tests.
+
+Check that the 45-second search starts after permission is granted. A late match should remain selectable when scanning stops. Distinguish a remote that never appeared, an unavailable remote, a failed connection, a dropped connection and a connected remote whose buttons macOS has yet to enable. A different model or a failure to open the button interface should keep the sheet open.
+
+Check **Previously paired with Apple TV?** with **Skip Reset** and **Buttons Released**. You can test the countdown without physically resetting a remote. Back out or cancel mid-countdown, then reopen the guide. No timer should start discovery. Only **Find Remote** starts the guided search. After a successful connection, verify **Test Buttons** opens **Test** with output suppressed. Direct pairing should still dismiss the sheet automatically.
+
+With the remote disconnected, click each illustrated control in both layouts. Check that the editor opens for the intended button, including both halves of the volume rocker, the four clickpad directions and the side Siri button. Cancel each edit to preserve your mappings.
+
+For hardware changes, verify the generation and model number on both initial connection and reconnect. Check the button highlights and touch grid in **Test**. Then leave **Test** and check a tap, a physical drag and a held modifier. On 1st-generation models, check right-edge scrolling. Switch apps during a press and confirm release clears the original action. Check that pausing Glide releases the device.
+
+On clickpad models (2nd generation or later), check each ring direction and the center in **Test**, then separately check swiping and circular scrolling. Hold the side Siri button and confirm its highlight clears on release. Verify whether volume, mute and playback trigger exactly once. Skip Power if you cannot risk sleeping the Mac. Report the model and product ID from `--diagnose` with any failure. No Bluetooth recordings are needed.
+
+## Prepare a release
+
+Update the version in `Resources/Info.plist` and the download name in the README. Commit the intended changes. From a clean Git checkout, run `./Scripts/source-release.sh`. It exports the release files from HEAD, tests the extracted source, builds for Apple silicon and Intel, then checks the packaged app’s signature, architectures, build paths and executable permissions. It runs the benchmark on the host architecture. This leaves your local `dist/Glide.app` alone.
+
+Use the versioned `-macOS.zip` and `-source.zip` files in `dist/` and their matching SHA-256 checksums. Review the source, commit metadata and screenshots for personal data before publishing. Use generic sRGB for screenshots to avoid embedding display hardware profiles. Release builds use the default bundle identifier and an ad hoc signature.
+
+The GitHub Actions workflow runs the same verification on macOS. It has read-only repository access and does not publish releases. For a downloadable binary, review [Apple’s Developer ID and notarization guidance](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) before distributing the app.

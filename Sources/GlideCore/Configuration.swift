@@ -1,0 +1,118 @@
+import Foundation
+
+public enum Control: String, Codable, CaseIterable, Identifiable {
+    case click, menu, tv, siri, playPause, volumeUp, volumeDown
+    case mute, power, ringUp, ringRight, ringDown, ringLeft
+    case swipeUp, swipeDown, swipeLeft, swipeRight
+    public var id: Self { self }
+    public static let touchSurfaceButtons: [Self] = [.click, .menu, .tv, .siri, .playPause, .volumeUp, .volumeDown]
+    public static let clickpadRemoteButtons: [Self] = [.menu, .tv, .siri, .playPause, .mute, .volumeUp, .volumeDown, .power]
+    public static let clickpad: [Self] = [.click, .ringUp, .ringRight, .ringDown, .ringLeft]
+    public static let buttons = clickpadRemoteButtons + clickpad
+    public static let swipes: [Self] = [.swipeUp, .swipeDown, .swipeLeft, .swipeRight]
+    public var isSwipe: Bool { Self.swipes.contains(self) }
+    public var isRing: Bool { self != .click && Self.clickpad.contains(self) }
+}
+
+public struct KeyChord: Hashable, Codable {
+    public var code: UInt16
+    public var flags: UInt64
+    public init(_ code: UInt16, flags: UInt64 = 0) {
+        self.code = code
+        self.flags = flags
+    }
+}
+
+public enum MediaKey: String, Codable, CaseIterable {
+    case playPause, next, previous, volumeUp, volumeDown, mute, brightnessUp, brightnessDown
+}
+
+public enum MouseButton: String, Codable, CaseIterable { case left, right, middle }
+
+public enum Action: Hashable, Codable {
+    case none, key(KeyChord), media(MediaKey), mouse(MouseButton)
+    case text(String), open(String), shortcut(String), shell(String), toggleMode
+
+    public var canRepeat: Bool {
+        switch self {
+        case .key(let chord): return chord.modifier == nil
+        case .media(.volumeUp), .media(.volumeDown), .media(.brightnessUp), .media(.brightnessDown): return true
+        default: return false
+        }
+    }
+}
+
+public struct Assignment: Equatable, Codable {
+    public var press: Action
+    public var hold: Action
+    public var repeats: Bool
+
+    public init(_ press: Action, hold: Action = .none, repeats: Bool = false) {
+        self.press = press
+        self.hold = hold
+        self.repeats = repeats
+    }
+
+    public static func standard(_ input: Control) -> Self {
+        switch input {
+        case .click: return Self(.mouse(.left))
+        case .menu: return Self(.mouse(.right))
+        case .tv: return Self(.key(KeyChord(126, flags: 1 << 18))) // Control + up
+        case .siri: return Self(.key(KeyChord(49, flags: 1 << 20))) // Command + space
+        case .playPause: return Self(.media(.playPause))
+        case .volumeUp: return Self(.media(.volumeUp), repeats: true)
+        case .volumeDown: return Self(.media(.volumeDown), repeats: true)
+        case .mute: return Self(.media(.mute))
+        case .power: return Self(.none)
+        case .ringUp: return Self(.key(KeyChord(126)), repeats: true)
+        case .ringDown: return Self(.key(KeyChord(125)), repeats: true)
+        case .ringLeft: return Self(.key(KeyChord(123)), repeats: true)
+        case .ringRight: return Self(.key(KeyChord(124)), repeats: true)
+        case .swipeUp: return Self(.key(KeyChord(126)))
+        case .swipeDown: return Self(.key(KeyChord(125)))
+        case .swipeLeft: return Self(.key(KeyChord(123)))
+        case .swipeRight: return Self(.key(KeyChord(124)))
+        }
+    }
+}
+
+public enum PadMode: String, CaseIterable, Codable { case pointer, scroll, swipes, off }
+
+public struct PadOptions: Equatable, Codable {
+    public var mode: PadMode = .pointer
+    public var tracking = 1.0
+    public var scrolling = 1.0
+    public var edgeScroll = true
+    public var natural = true
+    public var tapToClick = false
+    public init() {}
+}
+
+public struct Configuration: Equatable, Codable {
+    public var pad = PadOptions()
+    public var holdSeconds = 0.4
+    // The empty key is the global profile. An absent entry inherits the global action.
+    public private(set) var mappings: [String: [String: Assignment]] = [:]
+    public private(set) var apps: [String: String] = [:]
+
+    public init() {}
+    public func assignment(_ input: Control, app: String = "") -> Assignment {
+        if let saved = mappings[app]?[input.rawValue] ?? mappings[""]?[input.rawValue] { return saved }
+        return .standard(input)
+    }
+    public func customized(_ input: Control, app: String) -> Bool {
+        mappings[app]?[input.rawValue] != nil
+    }
+    public mutating func assign(_ action: Assignment?, to input: Control, app: String = "") {
+        mappings[app, default: [:]][input.rawValue] = action
+    }
+    public mutating func addApp(id: String, name: String) {
+        guard !id.isEmpty else { return }
+        apps[id] = name
+    }
+    public mutating func removeApp(_ id: String) {
+        guard !id.isEmpty else { return }
+        apps.removeValue(forKey: id)
+        mappings.removeValue(forKey: id)
+    }
+}

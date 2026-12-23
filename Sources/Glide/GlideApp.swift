@@ -1,0 +1,141 @@
+import AppKit
+import SwiftUI
+import GlideCore
+
+@main
+enum GlideApp {
+    static func main() {
+        if CommandLine.arguments.contains("--diagnose") {
+            print("Accessibility:", AXIsProcessTrusted() ? "allowed" : "not allowed")
+            print("MultitouchSupport:", TouchReader().available ? "loaded" : "unavailable")
+            let devices = RemoteReader.connectedRemotes()
+            if devices.isEmpty { print("Siri Remote: not connected") }
+            for device in devices {
+                print(RemoteModel(rawValue: device.product)?.name ?? "Unknown Siri Remote",
+                      String(format: "0x%04x", device.product))
+                print("Remote battery:", RemoteBattery.read(device)?.label ?? "unavailable")
+            }
+            return
+        }
+        if CommandLine.arguments.contains("--benchmark") {
+            Benchmark.run()
+            return
+        }
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        withExtendedLifetime(delegate) { app.run() }
+    }
+}
+
+private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
+    private let model = GlideModel()
+    private var window: NSWindow!
+    private var item: NSStatusItem!
+    private var timer: Timer?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(appChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        center.addObserver(self, selector: #selector(suspend), name: NSWorkspace.willSleepNotification, object: nil)
+        center.addObserver(self, selector: #selector(resume), name: NSWorkspace.didWakeNotification, object: nil)
+        center.addObserver(self, selector: #selector(suspend), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        center.addObserver(self, selector: #selector(resume), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+        installMenus()
+        let view = NSHostingView(rootView: SettingsView(model: model))
+        // Both panes already include the title bar area.
+        view.safeAreaRegions = []
+        view.sizingOptions = []
+        window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 722, height: 566),
+                          styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                          backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.title = "Glide"
+        window.isMovableByWindowBackground = true
+        window.delegate = self
+        window.contentView = view
+        window.center()
+        window.setFrameAutosaveName("GlideSettings")
+        window.setContentSize(NSSize(width: 722, height: 566))
+        model.start()
+        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.model.checkAccess() }
+        timer?.tolerance = 0.5
+        showSettings()
+    }
+
+    private func installMenus() {
+        let bar = NSMenu()
+        let appMenu = NSMenu()
+        appMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appMenu.addItem(withTitle: "Quit Glide", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        bar.addItem(withTitle: "Glide", action: nil, keyEquivalent: "").submenu = appMenu
+        let edit = NSMenu(title: "Edit")
+        for (title, key) in [("Undo", "z"), ("Redo", "Z"), ("Cut", "x"), ("Copy", "c"), ("Paste", "v"), ("Select All", "a")] {
+            let selector = title == "Select All" ? "selectAll:" : title.lowercased() + ":"
+            edit.addItem(withTitle: title, action: Selector(selector), keyEquivalent: key)
+        }
+        bar.addItem(withTitle: "Edit", action: nil, keyEquivalent: "").submenu = edit
+        NSApp.mainMenu = bar
+
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "appletvremote.gen1", accessibilityDescription: "Glide")
+            ?? NSImage(systemSymbolName: "rectangle.portrait", accessibilityDescription: "Glide")
+        item.button?.toolTip = "Glide"
+        let menu = NSMenu()
+        menu.delegate = self
+        item.menu = menu
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let title = model.status + (model.battery.map { " · " + $0.label } ?? "")
+        let status = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
+        if let battery = model.battery {
+            status.image = NSImage(systemSymbolName: battery.symbol, accessibilityDescription: "Remote battery")
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        menu.addItem(withTitle: model.paused ? "Resume" : "Pause", action: #selector(togglePause), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Reconnect", action: #selector(reconnect), keyEquivalent: "").target = self
+        menu.addItem(.separator())
+        for (index, mode) in PadMode.allCases.enumerated() {
+            let entry = menu.addItem(withTitle: mode.rawValue.capitalized, action: #selector(setMode), keyEquivalent: "")
+            entry.target = self
+            entry.tag = index
+            entry.state = model.config.pad.mode == mode ? .on : .off
+        }
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Glide", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    @objc private func setMode(_ sender: NSMenuItem) { model.config.pad.mode = PadMode.allCases[sender.tag] }
+    @objc private func togglePause() { model.paused.toggle() }
+    @objc private func appChanged(_ event: Notification) { model.changedApplication(event) }
+    @objc private func suspend() { model.suspend() }
+    @objc private func resume() { model.resume() }
+    @objc private func reconnect() { model.restart() }
+
+    @objc private func showSettings() {
+        model.windowVisible = true
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    func windowWillClose(_ notification: Notification) { model.windowVisible = false }
+    func windowDidMiniaturize(_ notification: Notification) { model.windowVisible = false }
+    func windowDidDeminiaturize(_ notification: Notification) { model.windowVisible = true }
+    func applicationDidBecomeActive(_ notification: Notification) { model.checkAccess() }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showSettings()
+        return true
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        timer?.invalidate()
+        model.stop()
+    }
+}

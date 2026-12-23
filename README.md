@@ -1,0 +1,141 @@
+# Glide
+
+Use your Siri Remote as a mouse and shortcut controller for your Mac. Glide lives in the menu bar. You can map each button globally or per app, assign different actions to a press and a hold, and use the touch surface for pointing, scrolling or swiping.
+
+## Download for macOS
+
+1. Open **Releases** on GitHub and download **Glide-0.3.2-macOS.zip**. The same download works on Apple silicon and Intel Macs running macOS 14 or later.
+2. Unzip it, move **Glide.app** to **Applications**, then open it.
+3. Choose **Pair…** in Glide and follow the [connection steps](#connect-a-remote).
+
+This build is ad hoc signed and has not been notarized by Apple. macOS may block it on first launch. Review [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445) and only open software you trust. To check the download, compare its SHA-256 checksum with the matching `.sha256` file on the release page.
+
+<img src="docs/clickpad.png" width="722" alt="Siri Remote (3rd generation) with the side Siri button, clickpad and button mappings in Glide">
+
+## Compatibility
+
+| Remote | Model | Support |
+| --- | --- | --- |
+| Siri Remote (1st generation) | A1513, glass Touch surface | Primary development device |
+| Siri Remote (1st generation) | A1962, white ring around Menu | Recognized by Glide. Hardware validation welcome |
+| Siri Remote (2nd generation) | A2540, Lightning | Experimental |
+| Siri Remote (3rd generation) | A2854, USB-C | Experimental |
+| Siri Remote (4th generation) | A3592, USB-C and Find My | Experimental. Requires macOS 27.2.1 or later |
+| Apple Remote | Infrared models | Unsupported |
+
+Glide matches the five Bluetooth product IDs in the macOS 27.3 Apple Bluetooth Remote driver. The clickpad models have synthetic test coverage and await physical testing in Glide. The A3592 match to `0x0316` is inferred from the driver. See [Apple’s identification guide](https://support.apple.com/en-us/103233) and [Remote Buddy’s macOS support table](https://www.iospirit.com/products/remotebuddy/hardware/apple-siri-remote/).
+
+Glide works with one remote at a time and targets macOS 14 or later. For either 1st-generation model on macOS 15, use 15.4 or later for driver support. The [trackpad and battery indicator](#private-macos-interfaces) depend on undocumented macOS interfaces. The Siri button is remappable. Glide does not capture audio.
+
+## Build from source
+
+To build Glide yourself, install Xcode with Swift 5.10 or later, then run these commands from the project directory.
+
+```sh
+./Scripts/build.sh
+open dist/Glide.app
+```
+
+There are no external Swift package dependencies, drivers or privileged helpers. The build script creates a locally signed app. If you prefer to run it from Applications, move it there before granting permissions. For repeated builds, see [keeping Accessibility access](CONTRIBUTING.md#local-signing).
+
+## Connect a remote
+
+1. Open **Pair…**. If the remote was paired with Apple TV, you can choose **Previously paired with Apple TV?** for a walkthrough. For a direct search, click **Find Remote**. Allow Bluetooth access if prompted. You can also choose **Bluetooth Settings…** to pair through macOS. Skip pairing if Glide already shows your remote.
+2. Wait for **Looking for Siri Remotes…**. Near your Mac, hold **Menu + Volume Up** (1st generation) or **Back + Volume Up** (2nd generation or later) for five seconds. Click **Connect** beside your remote. Accept the macOS pairing request if it appears.
+3. Click **Allow Accessibility…**. In **System Settings → Privacy & Security → Accessibility**, enable Glide so it can send keyboard and mouse events. If macOS requests Input Monitoring, allow it for Glide and reopen the app.
+4. Open **Test**. Press the buttons and slide a finger across the touch surface. Glide highlights each input and suppresses mapped actions while this tab is active. Skip Power to avoid putting the Mac to sleep. Return to **Buttons** to control the Mac.
+
+Close the window to keep Glide running in the menu bar. **Pause** releases the remote. To stop Glide entirely, choose **Quit Glide**.
+
+### Previously paired with Apple TV?
+
+Temporarily unplug Apple TV from power so it cannot reconnect during setup. Click **Continue**. Choose **Skip Reset** to try connecting first. [Resetting the remote unpairs it from Apple TV](https://support.apple.com/guide/tv/pair-the-remote-atvbc9953e63/tvos).
+
+If you choose to reset, hold **TV + Volume Down** for five seconds, release both buttons, then click **Buttons Released**. After the ten-second countdown, click **Find Remote** and follow the pairing instructions above. Once macOS makes the remote’s buttons available, click **Test Buttons**. When a button lights up in Glide, plug Apple TV back in.
+
+### When the remote has no name
+
+Glide looks for the remote’s model in its Bluetooth pairing broadcast. If you plug the remote into the Mac with a data cable before opening **Pair…**, Glide can show the model and last four serial characters. Unplug the cable before retrying wireless pairing. USB identification alone does not pair the remote.
+
+Glide searches for 45 seconds once Bluetooth is ready. Identified remotes stay on screen after the search ends. If yours is missing or unavailable, temporarily unplug the Apple TV from power, click **Try Again** and repeat the button combination during the search. [Remote Buddy’s Mac pairing guide](https://www.iospirit.com/support/faqs/remotebuddy/siri-remote/problems-pairing-siri-remote-with-macos) explains why a nearby Apple TV can interfere.
+
+If Glide finds the remote but cannot connect or macOS never enables its buttons, open **Bluetooth Settings… → Nearby Devices**. Match the address or serial number ending shown in Glide. Avoid guessing between unnamed devices. If needed, follow [Apple’s restart instructions](https://support.apple.com/en-us/102569). You may need to pair it with Apple TV again.
+
+## Controls
+
+Glide shows the generation and model number when a remote connects. While disconnected, choose your Siri Remote generation below the illustration. Click any illustrated button to edit its mapping. On the 2nd generation or later, the center, four ring directions and Siri button on the right edge each have their own mapping. Hover over a button or its row to highlight it.
+
+| Input | Default action |
+| --- | --- |
+| Slide | Move the pointer |
+| Slide along the right edge of the Touch surface (1st generation) | Scroll vertically |
+| Trace the outer ring of the clickpad | Scroll vertically |
+| Press a clickpad ring direction | Corresponding arrow key, repeating while held |
+| Two fingers | Scroll in both directions |
+| Press the Touch surface or clickpad center | Left click, double-click or hold and drag |
+| Menu or Back | Right click |
+| TV | Control + Up (Mission Control) |
+| Siri | Command + Space (Spotlight) |
+| Play/Pause | Play or pause media |
+| Volume + / − | Change volume, repeating while held |
+| Mute (2nd generation or later) | Toggle mute |
+| Power (2nd generation or later) | Unassigned |
+
+Back shares the Menu mapping, and Center shares the original trackpad click mapping. Existing profiles apply to the side Siri button. The four ring directions and the four swipe gestures have separate assignments.
+
+**Power can put the Mac to sleep**, even if you remap it. macOS can also handle media controls independently of Glide on some systems. Glide leaves system preferences alone. See [SiriRemoteForge’s Power notes](https://github.com/HOLODATA-COM/SiriRemoteForge#required-system-setting-if-you-bind-the-power-button) and [hardware reports about duplicate media actions](https://github.com/JackyLobsterD/siri-remote-keyboard).
+
+<details>
+<summary>Siri Remote (1st generation)</summary>
+
+<img src="docs/glide.png" width="722" alt="Siri Remote (1st generation) and its seven button mappings in Glide">
+
+</details>
+
+### Buttons
+
+Select a row or click a button on the illustrated remote. A mapping can send a key combination, modifier, mouse button, media key or text. It can also open an app, file or URL, run an Apple Shortcut or shell command, switch pointer modes, or do nothing.
+
+- **Push to talk** — for an app bound to Right Option, choose **Siri → Press → Modifier key → Right Option**. Leave **Hold** at **None**. Glide holds the key until you release Siri. Your dictation app uses its own microphone.
+- **Press and hold** — a separate **Hold** assignment delays the short action until release. The long action starts at the configured threshold. Leave **Hold** at **None** for immediate key presses and dragging.
+- **Left and right modifiers** — select the side of Command, Option, Control or Shift. For a combination, use **Keyboard shortcut** and the L/R buttons. **Record** listens inside Glide. Stored shortcuts use physical key codes. Key names follow the US layout.
+- **Per-app mappings** — choose **All Apps → Add App…** to override a button for the foreground app. **Use All Apps** restores inheritance. An action keeps the original mapping until release, even when the foreground app changes.
+
+### Trackpad
+
+In **Pointer** mode, enable **Tap to click** for a light one-finger tap. A physical click still runs its own assignment. On the 2nd generation or later, **Circular scrolling** lets you trace the outside of the clickpad. Start in the middle for pointer movement. Pressing a direction uses its button mapping. **Scroll** uses the entire surface. **Swipes** maps the four directions independently, initially to the arrow keys. **Off** disables finger motion while leaving the physical click available.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Remote asleep or disconnected | Press a physical button to wake it. Glide watches for reconnections. Use **Reconnect** for a fresh scan. |
+| Remote in use | Quit other apps that control the remote. If the Apple TV keeps reclaiming it, temporarily power off the Apple TV and pair again. |
+| Buttons highlight in Test but do nothing | Leave **Test**, check Accessibility, then confirm the active app’s mappings. |
+| Buttons work but the pointer stays still | Check the mode and try **Reconnect Trackpad**. Use the **Test** grid to check for finger movement. |
+| No battery percentage | Glide hides the indicator when macOS supplies no reliable reading. A bolt indicates charging. |
+
+## Private macOS interfaces
+
+Glide reads button reports through IOKit’s HID APIs. [RemoteReport](Sources/GlideCore/RemoteReport.swift) handles a one-byte mask for 1st-generation models and a two-byte mask for clickpad models. On clickpad models, the first press of each button determines whether Glide uses the report or the individual HID value for that button until disconnect. Two optional capabilities depend on private interfaces.
+
+| Capability | Dependency |
+| --- | --- |
+| Pointer, tap, scrolling and swipes | [TouchBridge](Sources/TouchBridge/TouchBridge.c) loads the system’s private `MultitouchSupport.framework` and resolves its contact callbacks at runtime. |
+| Accessory charge and charging status | [RemoteBattery](Sources/Glide/RemoteBattery.swift) resolves `IOPSCopyPowerSourcesByType` from IOKit and listens for accessory notifications. Apple lists this API in [IOPowerSourcesPrivate.h](https://github.com/apple-oss-distributions/IOKitUser/blob/main/ps.subproj/IOPowerSourcesPrivate.h). |
+
+Missing symbols disable the affected feature. A macOS update can also change the underlying data layout or behavior. Glide includes no Apple framework binaries. The current design is intended for local builds outside the Mac App Store. See [Apple’s App Review Guidelines, sections 2.4.5 and 2.5.1](https://developer.apple.com/app-store/review/guidelines/).
+
+## Privacy
+
+Glide has no account, network client or analytics. **Find Remote** uses CoreBluetooth for up to 45 seconds and filters nearby broadcasts locally. Only selecting **Connect** starts a connection attempt. Glide requests the standard product ID and battery level so macOS can handle any required pairing. The search stops on connection attempt, cancellation, or timeout. Glide does not save Bluetooth identifiers or read system logs. It saves mappings as plain text in `~/Library/Application Support/Glide/settings.json`. Avoid storing credentials there. If the file cannot be read, Glide disables saving to preserve it.
+
+Glide runs outside the App Sandbox. Mapped commands execute as your user through `/bin/zsh -c` from your home folder. Commands, URLs, apps and Shortcuts can access files or the network. Review any shared mappings before using them.
+
+## Contributing and credits
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for tests, signing, hardware checks and source packaging. Hardware references include [VoiceRemote](https://github.com/ljanicijevic/voiceremote), [RemoMouse](https://github.com/kefrulz/RemoMouse), [A1962 notes](https://github.com/Arvinwun/apple-tv-remote-a1962-mac), [3rd-generation button masks](https://github.com/Yanndroid/SiriRemote-Linux/blob/gen-3/remote/remote.py) and [A2540 hardware observations](https://github.com/HOLODATA-COM/SiriRemoteForge/pull/3).
+
+Pairing references include [Amity’s model identifiers](https://github.com/retsyx/amity/blob/main/pair_tool.py), [Siri Remote pairing advertisements](https://github.com/azais-corentin/siri-remote/blob/main/src/scan.rs) and [Siri Remote Control’s Bluetooth flow](https://github.com/adriel/siri-remote-control/blob/master/Sources/RemoteControl/Services/BluetoothPairing.swift). The 4th-generation broadcast format is inferred and awaits physical verification.
+
+Glide is an independent project and is unaffiliated with Apple. Released under the [MIT License](LICENSE).

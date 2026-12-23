@@ -1,0 +1,9 @@
+.DS_Store
+.build/
+.swiftpm/
+dist/
+xcuserdata/
+
+# Per-checkout signing and identity overrides
+.glide-bundle-id
+.glide-sign-identity
