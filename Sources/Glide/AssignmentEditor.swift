@@ -11,13 +11,23 @@ struct AssignmentEditor: View {
     @State private var recording = false
     @State private var confirmPower = false
     private let hasClickpad: Bool
+    #if GLIDE_MICROPHONE
+    @State private var microphoneDraft: Bool?
+    @State private var microphoneAvailable = false
+    @State private var confirmMicrophone = false
+    @State private var restoreMapping = false
+    #endif
 
     init(model: GlideModel, input: Control, app: String) {
         self.model = model
         self.input = input
         self.app = app
         self.hasClickpad = model.hasClickpad
-        _draft = State(initialValue: model.config.assignment(input, app: app))
+        _draft = State(initialValue: model.assignment(input, app: app))
+        #if GLIDE_MICROPHONE
+        let offersMicrophone = input == .siri && model.remoteModel == .a1513
+        _microphoneDraft = State(initialValue: offersMicrophone ? model.config.microphoneEnabled == true : nil)
+        #endif
     }
 
     var body: some View {
@@ -32,15 +42,29 @@ struct AssignmentEditor: View {
                     Toggle("Repeat while held", isOn: $draft.repeats)
                 }
             }
+            #if GLIDE_MICROPHONE
+            if let enabled = Binding($microphoneDraft) {
+                Divider()
+                MicrophoneSwitch(label: "Unmute Glide Microphone while held", enabled: enabled,
+                                 available: microphoneAvailable)
+                    .disabled(recording)
+                    .onAppear { microphoneAvailable = MicrophoneSetup().available }
+                    .alert(isPresented: $confirmMicrophone) { MicrophoneSwitch.confirmation(enable: save) }
+            }
+            #endif
             Divider()
             HStack {
-                Button(app.isEmpty ? "Restore Default" : "Use All Apps") {
-                    model.config.assign(nil, to: input, app: app)
-                    dismiss()
-                }.disabled(!model.config.customized(input, app: app))
+                Button(app.isEmpty ? "Restore Default" : "Use All Apps", action: restore)
+                    .disabled(!model.config.customized(input, app: app))
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
+                    #if GLIDE_MICROPHONE
+                    if microphoneDraft == true && model.config.microphoneEnabled != true {
+                        confirmMicrophone = true
+                        return
+                    }
+                    #endif
                     if input == .power && (draft.press != .none || draft.hold != .none) {
                         confirmPower = true
                     } else { save() }
@@ -61,10 +85,43 @@ struct AssignmentEditor: View {
         }
     }
 
+    private func restore() {
+        #if GLIDE_MICROPHONE
+        if microphoneDraft != nil {
+            var inherited = model.config
+            inherited.assign(nil, to: input, app: app)
+            draft = inherited.assignment(input, app: app)
+            restoreMapping = true
+            return
+        }
+        #endif
+        model.config.assign(nil, to: input, app: app)
+        dismiss()
+    }
+
+    private var normalized: Assignment {
+        var value = draft
+        if input.isSwipe { value.hold = .none }
+        if input.isSwipe || !value.press.canRepeat || value.hold != .none { value.repeats = false }
+        return value
+    }
+
     private func save() {
-        if input.isSwipe { draft.hold = .none }
-        if input.isSwipe || !draft.press.canRepeat || draft.hold != .none { draft.repeats = false }
-        model.config.assign(draft, to: input, app: app)
+        #if GLIDE_MICROPHONE
+        if let enabled = microphoneDraft {
+            var updated = model.config
+            if restoreMapping { updated.assign(nil, to: input, app: app) }
+            // A global mic change alone must leave per-app inheritance intact.
+            if draft != updated.assignment(input, app: app) {
+                updated.assign(normalized, to: input, app: app)
+            }
+            if enabled != (updated.microphoneEnabled == true) { updated.microphoneEnabled = enabled }
+            if updated != model.config { model.config = updated }
+            dismiss()
+            return
+        }
+        #endif
+        model.config.assign(normalized, to: input, app: app)
         dismiss()
     }
 }

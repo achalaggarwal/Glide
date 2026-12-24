@@ -1,0 +1,3 @@
+#!/bin/sh -p
+set -eu
+exec "${0%/*}/InstallPacketLogger" preinstall "$2" "$3"

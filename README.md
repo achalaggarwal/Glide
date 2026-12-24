@@ -2,9 +2,11 @@
 
 Use your Siri Remote as a mouse and shortcut controller for your Mac. Glide lives in the menu bar. You can map each button globally or per app, assign different actions to a press and a hold, and use the touch surface for pointing, scrolling or swiping.
 
+**New in 0.4.0** — [Experimental microphone support](#original-siri-remote-microphone) for the original Siri Remote (A1513) is available as an optional source build.
+
 ## Download for macOS
 
-1. Open **Releases** on GitHub and download **Glide-0.3.3-macOS.zip**. The same download works on Apple silicon and Intel Macs running macOS 14 or later.
+1. Download [Glide-0.4.0-macOS.zip](https://github.com/achalaggarwal/Glide/releases/download/v0.4.0/Glide-0.4.0-macOS.zip) for remote controls. The same download works on Apple silicon and Intel Macs running macOS 14 or later.
 2. Unzip it, move **Glide.app** to **Applications**, then open it.
 3. Choose **Pair…** in Glide and follow the [connection steps](#connect-a-remote).
 
@@ -16,16 +18,24 @@ This build is ad hoc signed and has not been notarized by Apple. macOS may block
 
 | Remote | Model | Support |
 | --- | --- | --- |
-| Siri Remote (1st generation) | A1513, glass Touch surface | Primary development device |
+| Siri Remote (1st generation) | A1513, glass Touch surface | Controls and optional microphone preview |
 | Siri Remote (1st generation) | A1962, white ring around Menu | Recognized by Glide. Hardware validation welcome |
-| Siri Remote (2nd generation) | A2540, Lightning | Discovery confirmed. Pairing and input unverified |
+| Siri Remote (2nd generation) | A2540, Lightning | Pairing and button input confirmed |
 | Siri Remote (3rd generation) | A2854, USB-C | Experimental |
 | Siri Remote (4th generation) | A3592, USB-C and Find My | Experimental. Requires macOS 27.2.1 or later |
 | Apple Remote | Infrared models | Unsupported |
 
 Glide matches the five Bluetooth product IDs in the macOS 27.3 Apple Bluetooth Remote driver. Tests simulate clickpad input. The A3592 match to `0x0316` is inferred from the driver. See [Apple’s identification guide](https://support.apple.com/en-us/103233) and [Remote Buddy’s macOS support table](https://www.iospirit.com/products/remotebuddy/hardware/apple-siri-remote/).
 
-Glide works with one remote at a time and targets macOS 14 or later. For either 1st-generation model on macOS 15, use 15.4 or later for driver support. The [trackpad and battery indicator](#private-macos-interfaces) depend on undocumented macOS interfaces. The Siri button is remappable. Glide does not capture audio.
+Glide works with one remote at a time and targets macOS 14 or later. For either 1st-generation model on macOS 15, use 15.4 or later for driver support. The [trackpad and battery indicator](#private-macos-interfaces) depend on undocumented macOS interfaces. The Siri button is remappable on all five models. The standard download has no audio capture, helper or audio driver.
+
+## Original Siri Remote microphone
+
+The black **A1513** has a glass touch surface and no white ring around Menu. Its optional microphone build lets you hold Siri to speak into **Glide Microphone** and release to mute. Your existing Siri shortcut still runs. The virtual input stays available between presses and Glide leaves the Mac’s default input alone.
+
+**Experimental, source only.** Live capture relies on system-wide Bluetooth diagnostics. Other Bluetooth traffic can be visible and devices may disconnect. An earlier helper was involved in a Bluetooth interruption. The revised helper no longer signals the Bluetooth service. Live audio and cleanup with this revision remain unverified.
+
+[Download the source](https://github.com/achalaggarwal/Glide/releases/download/v0.4.0/Glide-0.4.0-source.zip) and read the [build, privacy and removal notes](Microphone/README.md). The developer build requires a local copy of Apple’s PacketLogger and administrator approval to install the audio components. No Apple software or logging profile is included.
 
 ## Build from source
 
@@ -36,7 +46,7 @@ To build Glide yourself, install Xcode with Swift 5.10 or later, then run these 
 open dist/Glide.app
 ```
 
-There are no external Swift package dependencies, drivers or privileged helpers. The build script creates a locally signed app. If you prefer to run it from Applications, move it there before granting permissions. For repeated builds, see [keeping Accessibility access](CONTRIBUTING.md#local-signing).
+The default build has no external Swift package dependencies, drivers or privileged helpers. The build script creates a locally signed app. If you prefer to run it from Applications, move it there before granting permissions. For repeated builds, see [keeping Accessibility access](CONTRIBUTING.md#local-signing).
 
 ## Connect a remote
 
@@ -96,7 +106,7 @@ Back shares the Menu mapping, and Center shares the original trackpad click mapp
 
 Select a row or click a button on the illustrated remote. A mapping can send a key combination, modifier, mouse button, media key or text. It can also open an app, file or URL, run an Apple Shortcut or shell command, switch pointer modes, or do nothing.
 
-- **Push to talk** — for an app bound to Right Option, choose **Siri → Press → Modifier key → Right Option**. Leave **Hold** at **None**. Glide holds the key until you release Siri. Your dictation app uses its own microphone.
+- **Push to talk** — for an app bound to Right Option, choose **Siri → Press → Modifier key → Right Option**. Leave **Hold** at **None**. Glide holds the key until you release Siri. Your dictation app uses its selected microphone. With the A1513 preview, you can select **Glide Microphone** and enable unmuting alongside Right Option.
 - **Press and hold** — a separate **Hold** assignment delays the short action until release. The long action starts at the configured threshold. Leave **Hold** at **None** for immediate key presses and dragging.
 - **Left and right modifiers** — select the side of Command, Option, Control or Shift. For a combination, use **Keyboard shortcut** and the L/R buttons. **Record** listens inside Glide. Stored shortcuts use physical key codes. Key names follow the US layout.
 - **Per-app mappings** — choose **All Apps → Add App…** to override a button for the foreground app. **Use All Apps** restores inheritance. An action keeps the original mapping until release, even when the foreground app changes.
@@ -132,6 +142,8 @@ Glide has no account, network client or analytics. **Find Remote** filters Bluet
 
 Glide requests the standard product ID and battery level so macOS can handle pairing. It does not save Bluetooth identifiers or read system logs. It saves mappings as plain text in `~/Library/Application Support/Glide/settings.json`. Avoid storing credentials there. If the file cannot be read, Glide disables saving to preserve it.
 
+The [optional microphone build](Microphone/README.md) uses a local privileged helper and virtual audio driver. Glide does not save recordings. Apps listening to Glide Microphone can hear you during a hold.
+
 Glide runs outside the App Sandbox. Mapped commands execute as your user through `/bin/zsh -c` from your home folder. Commands, URLs, apps and Shortcuts can access files or the network. Review any shared mappings before using them.
 
 ## Contributing and credits
@@ -139,5 +151,7 @@ Glide runs outside the App Sandbox. Mapped commands execute as your user through
 See [CONTRIBUTING.md](CONTRIBUTING.md) for tests, signing, hardware checks and source packaging. Hardware references include [VoiceRemote](https://github.com/ljanicijevic/voiceremote), [RemoMouse](https://github.com/kefrulz/RemoMouse), [A1962 notes](https://github.com/Arvinwun/apple-tv-remote-a1962-mac), [3rd-generation button masks](https://github.com/Yanndroid/SiriRemote-Linux/blob/gen-3/remote/remote.py) and [A2540 hardware observations](https://github.com/HOLODATA-COM/SiriRemoteForge/pull/3).
 
 Pairing references include [Amity’s model identifiers](https://github.com/retsyx/amity/blob/main/pair_tool.py), [Siri Remote pairing advertisements](https://github.com/azais-corentin/siri-remote/blob/main/src/scan.rs) and [Siri Remote Control’s Bluetooth flow](https://github.com/adriel/siri-remote-control/blob/master/Sources/RemoteControl/Services/BluetoothPairing.swift). The 4th-generation broadcast format is inferred and awaits physical verification.
+
+The microphone build links [CSpeex](https://github.com/sbooth/CSpeex) under the [Speex license](Resources/Speex-LICENSE.txt). See the [A1513 protocol notes](https://github.com/The1TrueJoe/siri-remote/blob/main/docs/siri-remote-gen1-findings.md) for background.
 
 Glide is an independent project and is unaffiliated with Apple. Released under the [MIT License](LICENSE).

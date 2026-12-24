@@ -65,6 +65,15 @@ public struct RemoteReport {
         hasClickpad = model.hasClickpad
     }
 
+    #if GLIDE_MICROPHONE
+    // The A1513 can send the release exclusively in the audio stream.
+    public mutating func releaseSiri() -> Bool {
+        guard !hasClickpad, state & 0x10 != 0 else { return false }
+        state &= ~0x10
+        return true
+    }
+    #endif
+
     // IOHID can provide the report ID either inside the buffer or separately.
     public mutating func accept(_ bytes: UnsafeBufferPointer<UInt8>, id: UInt32,
                                 edge: (Control, Bool) -> Void) {

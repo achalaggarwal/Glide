@@ -21,16 +21,26 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
     .gitattributes .gitignore .github/workflows/check.yml LICENSE README.md CONTRIBUTING.md \
     Package.swift Resources/Info.plist Scripts/Icon.swift Scripts/build.sh Scripts/source-release.sh \
     Sources/Glide Sources/GlideCore Sources/TouchBridge Tests/GlideTests Tests/GlideCoreTests \
+    Resources/Speex-LICENSE.txt Scripts/AudioPackage.swift Scripts/build-audio.sh \
+    Scripts/build-microphone.sh Scripts/build-mic-driver.sh Sources/GlideMicHelper \
+    Sources/GlideMicIPC Sources/MicBuffer Tests/GlideMicHelperTests Microphone/README.md \
+    Microphone/Driver Microphone/Installer Microphone/Sources/Glide Microphone/Tests/GlideTests \
     docs/glide.png docs/clickpad.png
 (
     cd "$stage"
     shasum -a 256 "$archive" > "$archive.sha256"
     ditto -x -k "$archive" .
     cd "$name"
-    for path in .git .glide-bundle-id .glide-sign-identity Microphone Sources/GlideMicHelper dist; do
+    for path in .git .glide-bundle-id .glide-sign-identity .build dist; do
         if [[ -e "$path" ]]; then echo "Unexpected file in archive: $path" >&2; exit 1; fi
     done
     test -s LICENSE && test -s docs/glide.png && test -s docs/clickpad.png && test -s CONTRIBUTING.md || exit 1
+    test -x Microphone/Installer/preinstall
+    test -s Resources/Speex-LICENSE.txt
+    if [[ -n "$(find . \( -type l -o -iname '*.app' -o -iname '*.pkg' -o -iname '*.mobileconfig' -o -iname '*.pklg' -o -iname '*.framework' -o -iname packetlogger \) -print -quit)" ]]; then
+        echo "Unexpected link, bundle, trace or runtime in source archive" >&2
+        exit 1
+    fi
     unset GLIDE_SIGN_IDENTITY
     swift test
     ./Scripts/build.sh --universal
@@ -38,6 +48,12 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
     cmp LICENSE dist/Glide.app/Contents/Resources/LICENSE
     test "$(plutil -extract CFBundleShortVersionString raw dist/Glide.app/Contents/Info.plist)" = "$version"
     test "$(plutil -extract CFBundleIdentifier raw dist/Glide.app/Contents/Info.plist)" = local.glide.remote
+    # Verify the optional source build without running the app or installing
+    # the package. Only the standard universal bundle goes into the download.
+    ./Scripts/build.sh --microphone --test
+    ./Scripts/build.sh --microphone
+    test -s dist/Glide/Glide.pkg
+    cmp Resources/Speex-LICENSE.txt dist/Glide/Glide.app/Contents/Resources/Speex-LICENSE.txt
     cd dist
     /usr/bin/zip -Xqr "$stage/$binary" Glide.app
 )

@@ -48,9 +48,13 @@ For hardware changes, verify the generation and model number on both initial con
 
 On clickpad models (2nd generation or later), check each ring direction and the center in **Test**, then separately check swiping and circular scrolling. Hold the side Siri button and confirm its highlight clears on release. Verify whether volume, mute and playback trigger exactly once. Skip Power if you cannot risk sleeping the Mac. Report the model and product ID from `--diagnose` with any failure. No Bluetooth recordings are needed.
 
+## A1513 microphone
+
+The [microphone preview](Microphone/README.md) builds the same Glide app with `GLIDE_MICROPHONE` enabled in an isolated Swift package. Use `./Scripts/build.sh --microphone --test` for offline checks. Keep Bluetooth service signals, radio resets and real device holds out of automated tests. Never submit device identifiers, live traces, audio or Apple tools.
+
 ## Prepare a release
 
-Update the version in `Resources/Info.plist` and the download name in the README. Commit the intended changes. From a clean Git checkout, run `./Scripts/source-release.sh`. It exports the release files from HEAD, tests the extracted source, builds for Apple silicon and Intel, then checks the packaged app’s signature, architectures, build paths and executable permissions. It runs the benchmark on the host architecture. This leaves your local `dist/Glide.app` alone.
+Update the version in `Resources/Info.plist` and the download name in the README. Commit the intended changes. From a clean Git checkout, run `./Scripts/source-release.sh`. It exports the release files from HEAD, tests the extracted source, builds for Apple silicon and Intel, then checks the packaged app’s signature, architectures, build paths and executable permissions. It runs the benchmark on the host architecture and verifies the native microphone preview and installer from the extracted source. The release includes the preview as source only. This leaves your local `dist/Glide.app` alone.
 
 Use the versioned `-macOS.zip` and `-source.zip` files in `dist/` and their matching SHA-256 checksums. Review the source, commit metadata and screenshots for personal data before publishing. Use generic sRGB for screenshots to avoid embedding display hardware profiles. Release builds use the default bundle identifier and an ad hoc signature.
 

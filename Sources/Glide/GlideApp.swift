@@ -1,13 +1,21 @@
 import AppKit
+#if GLIDE_MICROPHONE
+import Combine
+#endif
 import SwiftUI
 import GlideCore
 
 @main
 enum GlideApp {
+    static let title = "Glide"
+
     static func main() {
         if CommandLine.arguments.contains("--diagnose") {
             print("Accessibility:", AXIsProcessTrusted() ? "allowed" : "not allowed")
             print("MultitouchSupport:", TouchReader().available ? "loaded" : "unavailable")
+            #if GLIDE_MICROPHONE
+            print("\(RemoteMode.voiceModel.modelNumber) audio:", MicrophoneSetup().diagnostic)
+            #endif
             let devices = RemoteReader.connectedRemotes()
             if devices.isEmpty { print("Siri Remote: not connected") }
             for device in devices {
@@ -34,6 +42,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var window: NSWindow!
     private var item: NSStatusItem!
     private var timer: Timer?
+    #if GLIDE_MICROPHONE
+    private var microphoneIndicator: AnyCancellable?
+    #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let center = NSWorkspace.shared.notificationCenter
@@ -53,7 +64,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         window.isReleasedWhenClosed = false
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
-        window.title = "Glide"
+        window.title = GlideApp.title
         window.isMovableByWindowBackground = true
         window.delegate = self
         window.contentView = view
@@ -70,8 +81,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         let bar = NSMenu()
         let appMenu = NSMenu()
         appMenu.addItem(withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        appMenu.addItem(withTitle: "Quit Glide", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        bar.addItem(withTitle: "Glide", action: nil, keyEquivalent: "").submenu = appMenu
+        appMenu.addItem(withTitle: "Quit " + GlideApp.title, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        bar.addItem(withTitle: GlideApp.title, action: nil, keyEquivalent: "").submenu = appMenu
         let edit = NSMenu(title: "Edit")
         for (title, key) in [("Undo", "z"), ("Redo", "Z"), ("Cut", "x"), ("Copy", "c"), ("Paste", "v"), ("Select All", "a")] {
             let selector = title == "Select All" ? "selectAll:" : title.lowercased() + ":"
@@ -81,9 +92,21 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         NSApp.mainMenu = bar
 
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "appletvremote.gen1", accessibilityDescription: "Glide")
+        item.button?.image = NSImage(systemSymbolName: "appletvremote.gen1", accessibilityDescription: GlideApp.title)
             ?? NSImage(systemSymbolName: "rectangle.portrait", accessibilityDescription: "Glide")
-        item.button?.toolTip = "Glide"
+        item.button?.toolTip = GlideApp.title
+        #if GLIDE_MICROPHONE
+        // Keep microphone activity visible even when Settings is closed.
+        let remote = item.button?.image
+        let microphone = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "Remote microphone active")
+        microphoneIndicator = model.microphone.$status
+            .map { $0 == .starting || $0 == .live }
+            .removeDuplicates()
+            .sink { [weak self] active in
+                self?.item.button?.image = active ? microphone : remote
+                self?.item.button?.toolTip = active ? "Remote microphone active" : GlideApp.title
+            }
+        #endif
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
@@ -108,7 +131,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             entry.state = model.config.pad.mode == mode ? .on : .off
         }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Glide", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Quit " + GlideApp.title, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 
     @objc private func setMode(_ sender: NSMenuItem) { model.config.pad.mode = PadMode.allCases[sender.tag] }

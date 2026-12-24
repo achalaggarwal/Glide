@@ -1,0 +1,157 @@
+import Darwin
+import Foundation
+import GlideMicIPC
+import OSLog
+
+/// An opt-in microphone hold owns just one key. Refuse a Mac that is already
+/// configured for diagnostics. Never replace another writer's settings.
+struct MeterDiagnostics {
+    enum Result: UInt8 {
+        case ready, busy, unavailable, cleanupFailed, expired
+
+        var message: String {
+            switch self {
+            case .busy: return "Bluetooth diagnostics in use"
+            case .cleanupFailed: return "Check Bluetooth diagnostic settings"
+            case .expired: return "One-minute hold limit reached"
+            default: return "Bluetooth diagnostics unavailable"
+            }
+        }
+    }
+
+    static let key = "HCITraces"
+    static let live: [String: Bool] = [
+        "StackDebugEnabled": true, "HCILiveTraces": true, "HCIFileTraces": false
+    ]
+    let read: () -> [String: Any]?
+    let write: ([String: Bool]?) -> Bool
+
+    func run(whileHeld: () -> Result) -> Result {
+        guard let initial = read() else { return .unavailable }
+        guard initial.isEmpty else { return .busy }
+
+        // Even a failed synchronization may have written the preference.
+        let applied = write(Self.live)
+        var result = Result.unavailable
+        if applied, let state = read(), state.count == 1, ownsSetting(in: state) {
+            result = whileHeld()
+        }
+        guard let state = read() else { return .cleanupFailed }
+        if state[Self.key] != nil {
+            guard ownsSetting(in: state), write(nil) else { return .cleanupFailed }
+        }
+        guard let final = read(), final[Self.key] == nil else { return .cleanupFailed }
+        return result
+    }
+
+    private func ownsSetting(in state: [String: Any]) -> Bool {
+        guard let values = state[Self.key] as? [String: NSNumber],
+              values.count == Self.live.count else { return false }
+        return values.allSatisfy {
+            CFGetTypeID($0.value) == CFBooleanGetTypeID() && Self.live[$0.key] == $0.value.boolValue
+        }
+    }
+
+    static let system: MeterDiagnostics = {
+        let domain = "com.apple.MobileBluetooth.debug" as CFString
+        let user = kCFPreferencesAnyUser
+        let host = kCFPreferencesAnyHost
+        return MeterDiagnostics(read: {
+            var info = stat()
+            if lstat("/Library/Preferences/com.apple.MobileBluetooth.debug.plist", &info) == 0 {
+                guard info.st_uid == 0, info.st_mode & S_IFMT == S_IFREG,
+                      info.st_nlink == 1, info.st_mode & 0o022 == 0 else { return nil }
+            } else if errno != ENOENT { return nil }
+            guard CFPreferencesSynchronize(domain, user, host) else { return nil }
+            return CFPreferencesCopyMultiple(nil, domain, user, host) as? [String: Any]
+        }, write: { value in
+            // Only synchronize the preference. Never signal bluetoothd.
+            // A replacement daemon can exit before it installs signal handlers.
+            // If macOS ignores the change, let the audio request time out.
+            CFPreferencesSetValue(key as CFString, value as CFDictionary?, domain, user, host)
+            return CFPreferencesSynchronize(domain, user, host)
+        })
+    }()
+}
+
+/// The child owns setup AND cleanup. Its private pipe closes on normal stop,
+/// XPC loss or parent exit. Even if the parent hangs it has its own deadline.
+/// No packet data, user-supplied arguments or paths cross these pipes.
+final class MeterWindow {
+    static let argument = "--meter-window"
+    private let task = Process()
+    private let lifetime = Pipe()
+    private let status = Pipe()
+    private var running = false
+
+    func start(onEnd: @escaping (String) -> Void) -> String? {
+        task.executableURL = URL(fileURLWithPath: MicrophoneIPC.directory + "/GlideMicHelper")
+        task.arguments = [Self.argument]
+        task.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C"]
+        task.currentDirectoryURL = URL(fileURLWithPath: "/")
+        task.standardInput = lifetime
+        task.standardOutput = status
+        task.standardError = FileHandle.nullDevice
+        task.terminationHandler = { process in
+            let result = MeterDiagnostics.Result(rawValue: UInt8(clamping: process.terminationStatus))
+            if result != .ready || process.terminationReason != .exit {
+                onEnd((result ?? .unavailable).message)
+            }
+        }
+        do { try task.run() } catch { return MeterDiagnostics.Result.unavailable.message }
+        running = true
+        var descriptor = pollfd(fd: status.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        var byte: UInt8 = 0
+        guard poll(&descriptor, 1, 1500) > 0, read(descriptor.fd, &byte, 1) == 1,
+              let result = MeterDiagnostics.Result(rawValue: byte) else {
+            return MeterDiagnostics.Result.unavailable.message
+        }
+        return result == .ready ? nil : result.message
+    }
+
+    func stop() {
+        guard running else { return }
+        running = false
+        try? lifetime.fileHandleForWriting.close()
+        // Serialize cleanup before accepting another Siri press.
+        task.waitUntilExit()
+        if task.terminationStatus == Int32(MeterDiagnostics.Result.cleanupFailed.rawValue) {
+            Logger(subsystem: MicrophoneIPC.service, category: "Meter").error("Bluetooth diagnostic cleanup failed")
+        }
+    }
+
+    deinit { stop() }
+
+    static func runChild() -> Never {
+        // A fixed, root-only child of this helper. Do not run interactively.
+        var info = stat()
+        guard getppid() > 1, fstat(STDIN_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO,
+              fstat(STDOUT_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO else { exit(1) }
+        _ = fcntl(STDOUT_FILENO, F_SETNOSIGPIPE, 1)
+        let deadline = DispatchTime.now() + 59
+        var announced = false
+        let result = MeterDiagnostics.system.run {
+            var byte = MeterDiagnostics.Result.ready.rawValue
+            announced = true
+            guard write(STDOUT_FILENO, &byte, 1) == 1 else { return .unavailable }
+            return waitForEnd(descriptor: STDIN_FILENO, deadline: deadline)
+        }
+        if !announced {
+            var byte = result.rawValue
+            _ = write(STDOUT_FILENO, &byte, 1)
+        }
+        exit(Int32(result.rawValue))
+    }
+
+    static func waitForEnd(descriptor: Int32, deadline: DispatchTime) -> MeterDiagnostics.Result {
+        var input = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+        let now = DispatchTime.now()
+        guard deadline > now else { return .expired }
+        let ms = (deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000
+        switch poll(&input, 1, Int32(clamping: ms)) {
+        case 0: return .expired
+        case 1 where input.revents & Int16(POLLHUP) != 0: return .ready
+        default: return .unavailable
+        }
+    }
+}

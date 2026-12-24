@@ -90,13 +90,21 @@ public struct PadOptions: Equatable, Codable {
 
 public struct Configuration: Equatable, Codable {
     public var pad = PadOptions()
+    #if GLIDE_MICROPHONE
+    // Require explicit consent even when upgrading from a development build.
+    private var a1513AudioOptIn: Bool?
+    public var microphoneEnabled: Bool? {
+        get { a1513AudioOptIn }
+        set { a1513AudioOptIn = newValue }
+    }
+    #endif
     public var holdSeconds = 0.4
     // The empty key is the global profile. An absent entry inherits the global action.
     public private(set) var mappings: [String: [String: Assignment]] = [:]
     public private(set) var apps: [String: String] = [:]
 
     public init() {}
-    public func assignment(_ input: Control, app: String = "") -> Assignment {
+    public func assignment(_ input: Control, app: String = "", remote: RemoteModel? = .a1513) -> Assignment {
         if let saved = mappings[app]?[input.rawValue] ?? mappings[""]?[input.rawValue] { return saved }
         return .standard(input)
     }

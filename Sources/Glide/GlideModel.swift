@@ -6,12 +6,51 @@ final class RemoteActivity: ObservableObject {
     @Published var contact: CGPoint?
 }
 
+#if GLIDE_MICROPHONE
+enum RemoteMode {
+    case normal, testButtons, testMicrophone
+    static let voiceModel = RemoteModel.a1513
+
+    func microphoneDestination(enabled: Bool, trusted: Bool, remote: RemoteModel? = Self.voiceModel) -> MicrophoneDestination? {
+        guard remote == Self.voiceModel else { return nil }
+        switch self {
+        case .testMicrophone: return .meter
+        case .testButtons: return nil
+        // The remote supplies audio directly. Accessibility is only needed
+        // for sending keyboard and pointer events to other applications.
+        case .normal: return enabled ? .virtualInput : nil
+        }
+    }
+
+    func sendsMapping(for input: Control, remote: RemoteModel? = Self.voiceModel) -> Bool {
+        // Only the explicit meter test intercepts Siri. A normal press sends
+        // its saved mapping independently of the virtual microphone gate.
+        self != .testButtons && !(self == .testMicrophone && input == .siri && remote == Self.voiceModel)
+    }
+}
+#endif
+
 /// All mutable input state lives on the main run loop. No preference reads,
 /// process launches or frontmost-app lookups are needed to translate a frame.
 final class GlideModel: ObservableObject {
     @Published var config = Configuration() {
         didSet {
             if oldValue.pad != config.pad { touch.cancelStroke() }
+            #if GLIDE_MICROPHONE
+            if (oldValue.microphoneEnabled == true) != (config.microphoneEnabled == true) {
+                let enabled = config.microphoneEnabled == true
+                if running && (!trusted || (enabled && remoteModel != .a1513)) {
+                    // Mic-only mode needs a different HID device filter.
+                    restart()
+                } else {
+                    reader.voiceSelection = .init(enabled: enabled, trusted: trusted, mode: mode)
+                    if !enabled {
+                        if microphone.requested { cancelSiriMapping() }
+                        microphone.stop()
+                    }
+                }
+            }
+            #endif
             guard oldValue != config, canSave else { return }
             do {
                 let folder = settingsURL.deletingLastPathComponent()
@@ -25,12 +64,51 @@ final class GlideModel: ObservableObject {
     @Published private(set) var product: Int?
     @Published var previewGeneration: RemoteGeneration = .first
     var remoteModel: RemoteModel? { product.flatMap(RemoteModel.init(rawValue:)) }
+    func assignment(_ input: Control, app: String) -> Assignment {
+        #if GLIDE_MICROPHONE
+        return config.assignment(input, app: app, remote: remoteModel)
+        #else
+        return config.assignment(input, app: app)
+        #endif
+    }
     var hasClickpad: Bool { (remoteModel?.generation ?? previewGeneration).hasClickpad }
     @Published private(set) var battery: RemoteBattery?
     @Published private(set) var trusted = false
     @Published private(set) var touchReady = false
     @Published private(set) var hidError: IOReturn?
     @Published var issue: String?
+    #if GLIDE_MICROPHONE
+    var microphone = SiriMicrophone()
+    private var running = false
+    @Published var paused = false {
+        didSet {
+            if paused { endMicrophoneTest() }
+            restart()
+        }
+    }
+    @Published var mode = RemoteMode.normal {
+        didSet {
+            guard mode != oldValue else { return }
+            cancel()
+            microphone.resetMeter()
+            // Tests can read the remote without permission to send keystrokes.
+            // Defer reclaiming it until any HID disconnection callback returns.
+            if !trusted && !paused && (mode == .normal || oldValue == .normal) {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.running else { return }
+                    self.restart()
+                }
+            }
+        }
+    }
+    var testing: Bool {
+        get { mode == .testButtons }
+        set { mode = newValue ? .testButtons : .normal }
+    }
+    func endMicrophoneTest() {
+        if mode == .testMicrophone { mode = .normal }
+    }
+    #else
     @Published var paused = false { didSet { restart() } }
     @Published var testing = false {
         didSet {
@@ -38,11 +116,22 @@ final class GlideModel: ObservableObject {
             if trusted || paused { cancel() } else { restart() }
         }
     }
+    #endif
     @Published var lastInput: Control?
-    var editing = false { didSet { cancel() } }
+    var editing = false {
+        didSet {
+            #if GLIDE_MICROPHONE
+            endMicrophoneTest()
+            #endif
+            cancel()
+        }
+    }
     var windowVisible = false {
         didSet {
             if !windowVisible {
+                #if GLIDE_MICROPHONE
+                endMicrophoneTest()
+                #endif
                 if testing { testing = false }
                 activity.contact = nil
                 activity.held = []
@@ -64,7 +153,13 @@ final class GlideModel: ObservableObject {
     private var deadline: DispatchWorkItem?
     private var retry: DispatchWorkItem?
     private var now: Double { ProcessInfo.processInfo.systemUptime }
-    private var capturing: Bool { !paused && (trusted || testing) }
+    private var capturing: Bool {
+        #if GLIDE_MICROPHONE
+        return !paused && (trusted || mode != .normal || config.microphoneEnabled == true)
+        #else
+        return !paused && (trusted || testing)
+        #endif
+    }
     private var canSend: Bool { !paused && !editing && !testing && !suspended && trusted }
 
     var status: String {
@@ -76,8 +171,7 @@ final class GlideModel: ObservableObject {
     }
 
     init(settingsURL: URL? = nil) {
-        self.settingsURL = settingsURL ?? URL.applicationSupportDirectory
-            .appending(path: "Glide/settings.json")
+        self.settingsURL = settingsURL ?? URL.applicationSupportDirectory.appending(path: GlideApp.title + "/settings.json")
         if FileManager.default.fileExists(atPath: self.settingsURL.path) {
             do {
                 let saved = try JSONDecoder().decode(Configuration.self, from: Data(contentsOf: self.settingsURL))
@@ -99,6 +193,9 @@ final class GlideModel: ObservableObject {
         reader.onConnection = { [weak self] id, error in
             guard let self else { return }
             self.cancel()
+            #if GLIDE_MICROPHONE
+            if id != RemoteMode.voiceModel.rawValue || error != nil { self.endMicrophoneTest() }
+            #endif
             self.stopTouch()
             self.product = id
             if let model = self.remoteModel { self.previewGeneration = model.generation }
@@ -108,6 +205,10 @@ final class GlideModel: ObservableObject {
             if let id, self.capturing, error == nil { self.startTouch(product: id) }
         }
         reader.onEdge = { [weak self] control, down in self?.edge(control, down: down) }
+        #if GLIDE_MICROPHONE
+        microphone.onRelease = { [weak self] in self?.reader.voiceReleased() }
+        microphone.onStreamLost = { [weak self] in self?.cancelSiriMapping() }
+        #endif
         output.onError = { [weak self] in self?.issue = $0 }
         pad.onFrame = { [weak self] in self?.sample($0, $1, $2, $3) }
         restart()
@@ -145,6 +246,9 @@ final class GlideModel: ObservableObject {
 
     func suspend() {
         suspended = true
+        #if GLIDE_MICROPHONE
+        endMicrophoneTest()
+        #endif
         stop()
     }
 
@@ -156,10 +260,19 @@ final class GlideModel: ObservableObject {
     func restart() {
         guard !suspended else { return }
         stop()
+        #if GLIDE_MICROPHONE
+        running = true
+        #endif
+        #if GLIDE_MICROPHONE
+        reader.voiceSelection = .init(enabled: config.microphoneEnabled == true, trusted: trusted, mode: mode)
+        #endif
         reader.start(capture: capturing)
     }
 
     func stop() {
+        #if GLIDE_MICROPHONE
+        running = false
+        #endif
         cancel()
         observeBattery(nil)
         stopTouch()
@@ -169,6 +282,9 @@ final class GlideModel: ObservableObject {
     }
 
     private func startTouch(product: Int, attempt: Int = 0) {
+        #if GLIDE_MICROPHONE
+        if !trusted && mode == .normal { return }
+        #endif
         guard self.product == product, capturing, hidError == nil, pad.available else { return }
         retry?.cancel()
         retry = nil
@@ -188,6 +304,9 @@ final class GlideModel: ObservableObject {
     }
 
     private func cancel() {
+        #if GLIDE_MICROPHONE
+        microphone.stop()
+        #endif
         deadline?.cancel()
         deadline = nil
         _ = buttons.cancel()
@@ -198,14 +317,36 @@ final class GlideModel: ObservableObject {
         lastInput = nil
     }
 
+    #if GLIDE_MICROPHONE
+    private func cancelSiriMapping() {
+        // An interrupted stream can lose the in-band button-up. Release
+        // an active modifier without triggering a deferred shortcut.
+        send(buttons.cancel(.siri))
+        scheduleDeadline()
+    }
+    #endif
+
     private func edge(_ input: Control, down: Bool) {
         let time = now
+        #if GLIDE_MICROPHONE
+        if input == .siri {
+            let active = !paused && !editing && !suspended && hidError == nil
+                && (mode != .testMicrophone || windowVisible)
+            let destination = active
+                ? mode.microphoneDestination(enabled: config.microphoneEnabled == true, trusted: trusted, remote: remoteModel)
+                : nil
+            microphone.edge(down: down, destination: destination, product: product)
+        }
+        let sendMapping = canSend && mode.sendsMapping(for: input, remote: remoteModel)
+        #else
+        let sendMapping = canSend
+        #endif
         if input == .click || input.isRing {
             touch.click(down, at: time, input: input)
         }
-        if canSend {
+        if sendMapping {
             let changes = down
-                ? buttons.down(input, config.assignment(input, app: frontApp), at: time, holdSeconds: config.holdSeconds)
+                ? buttons.down(input, assignment(input, app: frontApp), at: time, holdSeconds: config.holdSeconds)
                 : buttons.up(input, at: time)
             send(changes)
             scheduleDeadline()

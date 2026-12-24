@@ -2,6 +2,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Keep the default build independent of CSpeex, the helper and the driver.
+if [[ "${1:-}" == --microphone ]]; then
+    shift
+    exec Scripts/build-audio.sh "$@"
+fi
+
 # Read overrides as data. Never source shell commands from the checkout.
 identity="${GLIDE_SIGN_IDENTITY:-}"
 if [[ -z "$identity" && -f .glide-sign-identity ]]; then
@@ -11,7 +17,7 @@ fi
 case "$*" in
     "") set -- ;;
     --universal) set -- --arch arm64 --arch x86_64 ;;
-    *) echo "Usage: Scripts/build.sh [--universal]" >&2; exit 2 ;;
+    *) echo "Usage: Scripts/build.sh [--universal | --microphone [--test]]" >&2; exit 2 ;;
 esac
 swift build -c release "$@" --product Glide
 bin="$(swift build -c release "$@" --show-bin-path)"

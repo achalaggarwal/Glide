@@ -61,6 +61,12 @@ public struct ButtonEngine {
         return action == .none ? [] : [.begin(action), .end(action)]
     }
 
+    /// Release just this control without dispatching a pending tap or hold.
+    public mutating func cancel(_ input: Control) -> [Effect] {
+        guard let p = pressed.removeValue(forKey: input), p.active != .none else { return [] }
+        return [.end(p.active)]
+    }
+
     public mutating func cancel() -> [Effect] {
         defer { pressed.removeAll() }
         return pressed.values.compactMap { $0.active == .none ? nil : .end($0.active) }

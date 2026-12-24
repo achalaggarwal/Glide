@@ -31,10 +31,38 @@ final class RemoteReader {
     private let mode = CFRunLoopMode.commonModes.rawValue
     private let exclusive = IOOptionBits(kIOHIDOptionsTypeSeizeDevice)
 
-    private static func makeManager() -> IOHIDManager {
+    static let products = RemoteReport.products
+
+    #if GLIDE_MICROPHONE
+    enum VoiceSelection {
+        case normal, preferA1513, onlyA1513
+
+        init(enabled: Bool, trusted: Bool, mode: RemoteMode) {
+            if mode == .testMicrophone || (enabled && mode == .normal) {
+                self = trusted ? .preferA1513 : .onlyA1513
+            } else {
+                self = .normal
+            }
+        }
+
+        var products: [Int] {
+            self == .onlyA1513 ? [RemoteModel.a1513.rawValue] : RemoteReader.products
+        }
+
+        func ordered<Device>(_ devices: [Device], product: (Device) -> Int?) -> [Device] {
+            guard self != .normal else { return devices }
+            let supported = devices.filter { product($0) == RemoteModel.a1513.rawValue }
+            if self == .onlyA1513 { return supported }
+            return supported + devices.filter { product($0) != RemoteModel.a1513.rawValue }
+        }
+    }
+    var voiceSelection = VoiceSelection.normal
+    #endif
+
+    private static func makeManager(products: [Int] = RemoteReader.products) -> IOHIDManager {
         let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOHIDManagerOptions.independentDevices.rawValue)
         let matches = RemoteReport.vendors.flatMap { vendor in
-            RemoteReport.products.map { product in
+            products.map { product in
                 [kIOHIDVendorIDKey: vendor, kIOHIDProductIDKey: product,
                  kIOHIDPrimaryUsagePageKey: 0x0C, kIOHIDPrimaryUsageKey: 1]
             }
@@ -99,9 +127,20 @@ final class RemoteReader {
         observe()
     }
 
+    #if GLIDE_MICROPHONE
+    func voiceReleased() {
+        if report.releaseSiri() { onEdge(.siri, false) }
+    }
+    #endif
+
     private func observe() {
         closeManager()
+        #if GLIDE_MICROPHONE
+        // With only microphone access, leave other models entirely alone.
+        let manager = Self.makeManager(products: voiceSelection.products)
+        #else
         let manager = Self.makeManager()
+        #endif
         self.manager = manager
         let context = Unmanaged.passUnretained(self).toOpaque()
         IOHIDManagerRegisterDeviceMatchingCallback(manager, { ctx, result, sender, device in
@@ -165,7 +204,11 @@ final class RemoteReader {
 
     private func findDevice(excluding removed: IOHIDDevice? = nil) {
         guard let manager, recovery.selected == nil else { return }
+        #if GLIDE_MICROPHONE
+        let devices = voiceSelection.ordered(Self.devices(manager), product: Self.product)
+        #else
         let devices = Self.devices(manager)
+        #endif
         var error: (Int?, IOReturn)?
         let selected = recovery.acquire(devices, excluding: removed) { device in
             guard capturing else { return true }
@@ -218,7 +261,8 @@ final class RemoteReader {
                 return
             }
             guard (1...512).contains(count) else { return }
-            reader.report.accept(UnsafeBufferPointer(start: data, count: count), id: id, edge: reader.onEdge)
+            let bytes = UnsafeBufferPointer(start: data, count: count)
+            reader.report.accept(bytes, id: id, edge: reader.onEdge)
         }, context)
         IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetMain(), mode)
     }

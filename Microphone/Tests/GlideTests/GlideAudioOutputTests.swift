@@ -1,0 +1,171 @@
+import AudioToolbox
+import MicBuffer
+import XCTest
+@testable import Glide
+
+/// Exercise the production render callback against synthetic PCM. The test
+/// endpoint never opens an audio device or changes a system setting.
+final class GlideAudioOutputTests: XCTestCase {
+    private final class Endpoint: GlideAudioEndpoint {
+        var starts = true
+        var opens = true
+        var calls: [String] = []
+        var buffer: OpaquePointer?
+
+        func start(_ buffer: OpaquePointer) -> Bool {
+            calls.append("start")
+            self.buffer = buffer
+            return starts
+        }
+
+        func setGate(open: Bool) -> Bool {
+            calls.append(open ? "open" : "closed")
+            return !open || opens
+        }
+
+        func stop() {
+            calls.append("stop")
+            buffer = nil
+        }
+    }
+
+    private let endpoint = Endpoint()
+
+    func testDecodedVoiceFeedsVirtualInputAndWaveformAndMutesOnRelease() throws {
+        let stream = try XCTUnwrap(RemoteVoiceStream(.virtualInput) { GlideAudioOutput(endpoint: endpoint) })
+        var peak = 0.0
+        for packet in try tonePackets(count: 50) {
+            guard case let .level(value) = stream.process(packet) else {
+                return XCTFail("Missing level from accepted packet")
+            }
+            peak = max(peak, value)
+            let samples = try render(960)
+            XCTAssertTrue(samples.contains { abs($0) > 0.01 })
+        }
+        XCTAssertGreaterThan(peak, 0.5)
+        stream.mute()
+        XCTAssertEqual(try render(960, silent: true), Array(repeating: 0, count: 960))
+        stream.stop()
+        XCTAssertEqual(endpoint.calls, ["start", "open", "closed", "stop"])
+    }
+
+    private func render(_ frames: Int, silent: Bool = false) throws -> [Float] {
+        let context = try XCTUnwrap(endpoint.buffer)
+        var samples = [Float](repeating: .nan, count: frames)
+        var flags: AudioUnitRenderActionFlags = []
+        var time = AudioTimeStamp()
+        samples.withUnsafeMutableBytes { bytes in
+            let mono = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(bytes.count),
+                                   mData: bytes.baseAddress)
+            var output = AudioBufferList(mNumberBuffers: 1, mBuffers: mono)
+            XCTAssertEqual(GlideMicRender(UnsafeMutableRawPointer(context), &flags, &time,
+                                          0, UInt32(frames), &output), noErr)
+        }
+        XCTAssertEqual(flags.contains(.unitRenderAction_OutputIsSilence), silent)
+        return samples
+    }
+
+    func testGateEncapsulatesOnlyRunningAudioAndStopsOnce() throws {
+        let output = try XCTUnwrap(GlideAudioOutput(endpoint: endpoint))
+        XCTAssertEqual(endpoint.calls, ["start", "open"])
+        output.stop()
+        output.write([123])
+        output.stop()
+        XCTAssertEqual(endpoint.calls, ["start", "open", "closed", "stop"])
+    }
+
+    func testStartOrGateFailureClosesAndDisposes() {
+        endpoint.starts = false
+        XCTAssertNil(GlideAudioOutput(endpoint: endpoint))
+        XCTAssertEqual(endpoint.calls, ["start", "closed", "stop"])
+        endpoint.calls = []
+        endpoint.starts = true
+        endpoint.opens = false
+        XCTAssertNil(GlideAudioOutput(endpoint: endpoint))
+        XCTAssertEqual(endpoint.calls, ["start", "open", "closed", "stop"])
+    }
+
+    func testMuteDiscardsBacklogAndRejectsFuturePacketsBeforeTeardown() throws {
+        let output = try XCTUnwrap(GlideAudioOutput(endpoint: endpoint))
+        defer { output.stop() }
+        output.write(Array(repeating: 16384, count: 320))
+        XCTAssertEqual(try render(1), [0.5])
+        output.mute()
+        XCTAssertEqual(try render(256, silent: true), [Float](repeating: 0, count: 256))
+        let buffer = try XCTUnwrap(endpoint.buffer)
+        var sample: Int16 = -16384
+        XCTAssertFalse(GlideMicBufferWrite(buffer, &sample, 1))
+        output.write([sample])
+        output.mute()
+        XCTAssertEqual(try render(960, silent: true), [Float](repeating: 0, count: 960))
+        XCTAssertEqual(endpoint.calls, ["start", "open"])
+    }
+
+    func testMuteWithStalledProducerAndDuringStop() throws {
+        let output = try XCTUnwrap(GlideAudioOutput(endpoint: endpoint))
+        let stalled = DispatchSemaphore(value: 0)
+        let resume = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        DispatchQueue.global().async {
+            output.write([16384])
+            stalled.signal()
+            resume.wait()
+            output.write([-16384])
+            output.stop()
+            finished.signal()
+        }
+        XCTAssertEqual(stalled.wait(timeout: .now() + 2), .success)
+        output.mute()
+        XCTAssertEqual(try render(3, silent: true), [0, 0, 0])
+        resume.signal()
+        for _ in 0..<100 { output.mute() }
+        XCTAssertEqual(finished.wait(timeout: .now() + 2), .success)
+        output.mute()
+        XCTAssertEqual(endpoint.calls, ["start", "open", "closed", "stop"])
+    }
+
+    func testDeinitClosesGateAndNextHoldStartsSilent() throws {
+        do {
+            let output = try XCTUnwrap(GlideAudioOutput(endpoint: endpoint))
+            output.write([32767, -32768])
+        }
+        XCTAssertEqual(endpoint.calls, ["start", "open", "closed", "stop"])
+        let next = try XCTUnwrap(GlideAudioOutput(endpoint: endpoint))
+        defer { next.stop() }
+        XCTAssertEqual(try render(6, silent: true), [Float](repeating: 0, count: 6))
+    }
+
+    func testInterpolatesAcrossPacketsAndSilencesUnderruns() throws {
+        let output = try XCTUnwrap(GlideAudioOutput(endpoint: endpoint))
+        defer { output.stop() }
+        output.write([0, 12288])
+        output.write([-12288])
+        XCTAssertEqual(try render(4), [0, 0, 0, 0.125])
+        XCTAssertEqual(try render(7), [0.25, 0.375, 0.125, -0.125, -0.375, 0, 0])
+        XCTAssertEqual(try render(2, silent: true), [0, 0])
+    }
+
+    func testEachRemotePacketRenders960FramesEvenAcrossWraparound() throws {
+        let output = try XCTUnwrap(GlideAudioOutput(endpoint: endpoint))
+        defer { output.stop() }
+        for i in 0..<20 {
+            let sample: Int16 = i.isMultiple(of: 2) ? .min : .max
+            output.write(Array(repeating: sample, count: 320))
+            let pcm = try render(256) + render(704)
+            XCTAssertEqual(pcm.count, 960)
+            XCTAssertTrue(pcm.dropFirst(2).allSatisfy { $0 == Float(sample) / 32768 })
+        }
+        XCTAssertEqual(try render(1, silent: true), [0])
+    }
+
+    func testOverrunDropsWholePacketAndPreservesQueuedSamples() throws {
+        let output = try XCTUnwrap(GlideAudioOutput(endpoint: endpoint))
+        defer { output.stop() }
+        for _ in 0..<8 {
+            output.write(Array(repeating: 16384, count: 320))
+        }
+        output.write(Array(repeating: -16384, count: 320))
+        XCTAssertTrue(try render(8 * 960).allSatisfy { $0 == 0.5 })
+        XCTAssertEqual(try render(1, silent: true), [0])
+    }
+}

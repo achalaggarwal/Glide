@@ -4,12 +4,17 @@ import UniformTypeIdentifiers
 import GlideCore
 
 enum SectionTab: String, CaseIterable {
-    case buttons = "Buttons", pad = "Trackpad", test = "Test"
+    case buttons = "Buttons", pad = "Trackpad"
+    #if GLIDE_MICROPHONE
+    case microphone = "Microphone"
+    #endif
+    case test = "Test"
+    static let initial = SectionTab.buttons
 }
 
 struct SettingsView: View {
     @ObservedObject var model: GlideModel
-    @State private var section = SectionTab.buttons
+    @State private var section = SectionTab.initial
     @State private var app = ""
     @State private var editor: Control?
     @State private var hover: Control?
@@ -61,6 +66,9 @@ struct SettingsView: View {
                         mappings(Control.touchSurfaceButtons)
                     }
                 case .pad: trackpad
+                #if GLIDE_MICROPHONE
+                case .microphone: MicrophonePanel(model: model, microphone: model.microphone, color: color)
+                #endif
                 case .test: TestPanel(model: model, activity: model.activity)
                 }
                 Spacer(minLength: 0)
@@ -104,7 +112,7 @@ struct SettingsView: View {
 
     private var header: some View {
         HStack(spacing: 9) {
-            Text("Glide").font(.system(size: 25, weight: .semibold, design: .rounded))
+            Text(GlideApp.title).font(.system(size: 25, weight: .semibold, design: .rounded))
             Spacer()
             Circle().fill(model.paused || model.hidError != nil ? .orange : model.product == nil ? Color.secondary.opacity(0.5) : .green)
                 .frame(width: 7, height: 7)
@@ -173,7 +181,7 @@ struct SettingsView: View {
     private func mappings(_ inputs: [Control]) -> some View {
         VStack(spacing: 0) {
             ForEach(inputs) { input in
-                let value = model.config.assignment(input, app: app)
+                let value = model.assignment(input, app: app)
                 Button { editor = input } label: {
                     HStack(spacing: 11) {
                         Image(systemName: input.symbol(hasClickpad: model.hasClickpad)).frame(width: 20).foregroundStyle(.secondary)
@@ -184,6 +192,12 @@ struct SettingsView: View {
                         }
                         Text(value.press.label).foregroundStyle(value.press == .none ? .tertiary : .secondary)
                             .lineLimit(1).truncationMode(.middle).layoutPriority(-1)
+                        #if GLIDE_MICROPHONE
+                        if input == .siri && model.remoteModel == .a1513 && model.config.microphoneEnabled == true {
+                            Image(systemName: "mic.fill").foregroundStyle(.secondary)
+                                .accessibilityLabel("Unmute Glide Microphone while held")
+                        }
+                        #endif
                         if value.hold != .none {
                             Image(systemName: "timer").foregroundStyle(.secondary).help("Hold for " + value.hold.label)
                         }
@@ -255,9 +269,16 @@ struct SettingsView: View {
         }.frame(height: 28)
     }
 
+    private var needsAccessibility: Bool {
+        #if GLIDE_MICROPHONE
+        if section == .microphone { return false }
+        #endif
+        return !model.trusted
+    }
+
     private var footer: some View {
         HStack(spacing: 12) {
-            if !model.trusted {
+            if needsAccessibility {
                 Button("Allow Accessibility…") {
                     let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
                     if !AXIsProcessTrustedWithOptions(options) { openSettings("com.apple.preference.security?Privacy_Accessibility") }
@@ -281,7 +302,7 @@ struct SettingsView: View {
                 Button("Reconnect") { model.restart() }
                 Button("Bluetooth Settings…") { openSettings("com.apple.BluetoothSettings") }
                 Divider()
-                Button("Quit Glide") { NSApp.terminate(nil) }
+                Button("Quit " + GlideApp.title) { NSApp.terminate(nil) }
             } label: {
                 Image(systemName: "ellipsis.circle").font(.system(size: 17)).frame(width: 26, height: 26)
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Glide menu")

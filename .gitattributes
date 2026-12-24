@@ -1,10 +1,3 @@
-# Source releases contain only the remote controls app.
-/Microphone export-ignore
-/Sources/GlideMicHelper export-ignore
-/Sources/GlideMicIPC export-ignore
-/Sources/MicBuffer export-ignore
-/Tests/GlideMicHelperTests export-ignore
-/Scripts/build-mic-driver.sh export-ignore
-/Scripts/build-microphone.sh export-ignore
-/Scripts/test-mic-runtime.sh export-ignore
-/Resources/Speex-LICENSE.txt export-ignore
+# Both GitHub source downloads and release ZIPs include the optional audio code.
+*.sh text eol=lf
+*.swift text eol=lf
