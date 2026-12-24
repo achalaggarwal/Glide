@@ -22,7 +22,8 @@ private final class Helper: NSObject, NSXPCListenerDelegate {
     static func main() {
         guard geteuid() == 0 else { return }
         let arguments = Array(CommandLine.arguments.dropFirst())
-        if arguments == [MeterWindow.argument] { MeterWindow.runChild() }
+        if arguments == [MeterWindow.argument] { MeterWindow.runChild(reloadBluetooth: false) }
+        if arguments == [MeterWindow.reloadArgument] { MeterWindow.runChild(reloadBluetooth: true) }
         guard let requirement = MicrophoneIPC.clientRequirement(for: arguments) else { return }
         let listener = NSXPCListener(machServiceName: MicrophoneIPC.service)
         listener.setConnectionCodeSigningRequirement(requirement)
@@ -39,8 +40,8 @@ private final class Helper: NSObject, NSXPCListenerDelegate {
         connection.exportedInterface = NSXPCInterface(with: MicrophoneRequest.self)
         connection.exportedObject = session
         connection.remoteObjectInterface = NSXPCInterface(with: MicrophoneEvents.self)
-        connection.interruptionHandler = { session.end() }
-        connection.invalidationHandler = { session.end() }
+        connection.interruptionHandler = { session.disconnected() }
+        connection.invalidationHandler = { session.disconnected() }
         connection.resume()
         return true
     }
@@ -54,6 +55,7 @@ private final class Helper: NSObject, NSXPCListenerDelegate {
 private final class CaptureSession: NSObject, MicrophoneRequest {
     private static let queue = DispatchQueue(label: "Glide.Mic", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private static weak var active: CaptureSession?
+    private static var cleanupFailed = false
     private static var audioRestart = AudioRestart.system
     private let connection: NSXPCConnection
     private var receiver: MicrophoneEvents? {
@@ -86,9 +88,16 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
         }
     }
 
-    func begin() { Self.queue.async { self.start(meter: false) } }
-    func beginMeterTest() { Self.queue.async { self.start(meter: true) } }
-    func end() { Self.queue.async { self.stop() } }
+    func begin(meter: Bool, reloadBluetooth: Bool) {
+        Self.queue.async { self.start(meter: meter, reloadBluetooth: reloadBluetooth) }
+    }
+    func disconnected() { Self.queue.async { self.stop() } }
+    func end(reply: @escaping (Bool) -> Void) {
+        Self.queue.async {
+            self.stop(notifying: true)
+            reply(!Self.cleanupFailed)
+        }
+    }
     func renew() {
         Self.queue.async {
             guard self.started, !self.finished else { self.stop(); return }
@@ -100,11 +109,12 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
         }
     }
 
-    private func start(meter: Bool) {
+    private func start(meter: Bool, reloadBluetooth: Bool) {
         guard !finished, !started else { return }
         started = true
         guard Helper.currentUser(connection.effectiveUserIdentifier),
               Self.active == nil else { fail("Microphone in use"); return }
+        guard !Self.cleanupFailed else { fail(MeterDiagnostics.Result.cleanupFailed.message); return }
         Self.active = self
         let tool = URL(fileURLWithPath: MicrophoneIPC.logger)
         let framework = URL(fileURLWithPath: MicrophoneIPC.decoder, isDirectory: true)
@@ -115,7 +125,7 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
         if MicrophoneIPC.usesLiveDiagnostics(meter: meter) {
             let window = MeterWindow()
             meterWindow = window
-            if let error = window.start(onEnd: { [weak self] message in
+            if let error = window.start(reloadBluetooth: reloadBluetooth, onEnd: { [weak self] message in
                 Self.queue.async { [weak self] in self?.fail(message) }
             }) {
                 fail(error); return
@@ -193,7 +203,7 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
         try? input.fileHandleForWriting.close()
         if let process, process.isRunning { process.terminate() }
         process = nil
-        meterWindow?.stop()
+        if meterWindow?.stop() == false { Self.cleanupFailed = true }
         meterWindow = nil
         // Give the app time to receive the final event and close its end.
         // The reader and the child have already stopped.

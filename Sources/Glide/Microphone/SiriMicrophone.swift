@@ -13,7 +13,7 @@ protocol MicrophoneHold: AnyObject {
 enum MicrophoneDestination { case meter, virtualInput }
 
 enum MicrophoneEvent: Equatable {
-    case requested, live, level(Double), released, failed(String)
+    case requested, pending(String), live, level(Double), released, failed(String), cleanupFailed
 }
 
 /// Called on the main run loop. A new hold owns its own decoder, transport,
@@ -37,9 +37,12 @@ final class SiriMicrophone: ObservableObject {
     private static let log = Logger(subsystem: "local.glide.remote", category: "A1513")
     var onStreamLost: () -> Void = {}
     var onRelease: () -> Void = {}
+    var onCleanupFailure: () -> Void = {}
+    private var cleanupFailed = false
     private let makeHold: () -> MicrophoneHold
     private var current: MicrophoneHold?
     private var currentDestination: MicrophoneDestination?
+    private var meterDiagnosis: String?
     private var levelExpiry: DispatchSourceTimer?
 
     convenience init() { self.init { RemoteVoiceHold() } }
@@ -56,6 +59,7 @@ final class SiriMicrophone: ObservableObject {
             return
         }
         guard current == nil else { return }
+        guard !cleanupFailed else { status = .failed("Check Bluetooth diagnostic settings"); return }
         let hold = makeHold()
         current = hold
         currentDestination = destination
@@ -79,10 +83,27 @@ final class SiriMicrophone: ObservableObject {
             timer.resume()
         }
         hold.start(destination) { [weak self, weak hold] event in
-            guard let self, let hold, self.current === hold else { return }
+            guard let self else { return }
+            // Cleanup completes after a button-up. A failure is global to
+            // the current app session, even if the next hold already began.
+            if event == .cleanupFailed && !self.cleanupFailed {
+                self.cleanupFailed = true
+                let lostRelease = self.currentDestination == .virtualInput && self.requested
+                self.stop()
+                self.status = .failed("Check Bluetooth diagnostic settings")
+                if lostRelease { self.onStreamLost() }
+                self.onCleanupFailure()
+                return
+            }
+            guard let hold, self.current === hold else { return }
             switch event {
+            case .cleanupFailed: break
             case .requested:
                 self.requested = true
+            case .pending(let reason):
+                if destination == .meter && self.requested && self.testFrames == 0 {
+                    self.meterDiagnosis = reason
+                }
             case .live: self.status = .live
             case .level(let value):
                 guard destination.showsLevel else { return }
@@ -110,9 +131,12 @@ final class SiriMicrophone: ObservableObject {
     /// Both HID button-up and an in-band release finish the same press.
     /// A tap cancelled before the stream request is not a failed capture.
     private func finishPress() {
+        // Release can beat the three-second timeout. Keep the last diagnosis
+        // for this press without delaying mute or surfacing a transient error.
         let emptyMeter = currentDestination == .meter && requested && testFrames == 0
+        let diagnosis = meterDiagnosis ?? "No audio received"
         stop()
-        if emptyMeter { status = .failed("No audio received") }
+        if emptyMeter { status = .failed(diagnosis) }
     }
 
     func stop() {
@@ -129,6 +153,7 @@ final class SiriMicrophone: ObservableObject {
             requested = false
         }
         currentDestination = nil
+        meterDiagnosis = nil
         levelExpiry?.cancel()
         levelExpiry = nil
         if level != 0 { level = 0 }
@@ -218,8 +243,7 @@ private final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents 
             self.lock.withLock { self.audio = audio }
             guard self.active else { return }
             self.isMeter = destination == .meter
-            if self.isMeter { self.client?.beginMeterTest() }
-            else { self.client?.begin() }
+            self.client?.begin(meter: self.isMeter, reloadBluetooth: BluetoothReloadConsent.enabled)
             self.lastFrame = ProcessInfo.processInfo.systemUptime
             // Renewal requires a responsive main loop receiving HID release
             // events. An app crash or hang also expires the helper's lease.
@@ -261,7 +285,14 @@ private final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents 
     func pending(_ reason: String) {
         Self.queue.async {
             guard self.active, self.started, !self.live else { return }
-            self.waiting = reason
+            self.updateDiagnosis(reason)
+        }
+    }
+
+    private func updateDiagnosis(_ reason: String) {
+        waiting = reason
+        if isMeter && !live {
+            DispatchQueue.main.async { [weak self] in self?.report?(.pending(reason)) }
         }
     }
 
@@ -269,7 +300,7 @@ private final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents 
         Self.queue.async { [self] in
             guard self.active, self.started else { return }
             guard let event = self.audio?.process(frame) else {
-                self.waiting = "Audio decoding failed"
+                self.updateDiagnosis("Audio decoding failed")
                 return
             }
             guard self.active else { return }
@@ -301,8 +332,16 @@ private final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents 
             self.heartbeat?.cancel()
             self.audio?.stop()
             self.lock.withLock { self.audio = nil }
-            self.client?.end()
-            self.connection.invalidate()
+            let connection = self.connection
+            let report = self.report
+            let proxy = connection.remoteObjectProxyWithErrorHandler { _ in connection.invalidate() }
+            if let helper = proxy as? MicrophoneRequest {
+                helper.end { cleaned in
+                    if !cleaned { DispatchQueue.main.async { report?(.cleanupFailed) } }
+                    connection.invalidate()
+                }
+                Self.queue.asyncAfter(deadline: .now() + 2) { connection.invalidate() }
+            } else { connection.invalidate() }
             if self.started { _ = self.stream(false) }
             if let device = self.device { IOHIDDeviceClose(device, 0) }
             self.device = nil

@@ -1,5 +1,6 @@
 import SwiftUI
 import Security
+import GlideCore
 import GlideMicIPC
 import UniformTypeIdentifiers
 
@@ -101,9 +102,11 @@ struct MicrophonePanel: View {
     @State private var restart: AudioRestart.State = .idle
     @State private var offeredRestart = false
     @State private var audioGeneration = 0
+    @AppStorage(BluetoothReloadConsent.key) private var bluetoothReload = BluetoothReloadConsent.off
+    @State private var siriHeld = false
 
     private enum Confirmation: String, Identifiable {
-        case restart, test, enable
+        case restart, test, enable, reloadBluetooth
         var id: String { rawValue }
     }
 
@@ -123,6 +126,21 @@ struct MicrophonePanel: View {
         testing || (enabled && microphone.status == .live)
     }
 
+    private var canChangeReload: Bool {
+        setup.canTest && !restart.busy &&
+            BluetoothReloadConsent.canChange(siriHeld: siriHeld, status: microphone.status)
+    }
+
+    private var reloadSwitch: some View {
+        let reload = Binding(get: { bluetoothReload == .confirmed }, set: { turnOn in
+            guard canChangeReload else { return }
+            if turnOn { confirmation = .reloadBluetooth } else { bluetoothReload = .off }
+        })
+        return MicrophoneSwitch(label: "Reload Bluetooth settings on each hold", enabled: reload, available: true)
+            .disabled(!canChangeReload)
+            .onReceive(model.activity.$held) { siriHeld = $0.contains(.siri) }
+    }
+
     var body: some View {
         VStack(spacing: 14) {
             if setup.canTest {
@@ -140,8 +158,9 @@ struct MicrophonePanel: View {
                                 .disabled(!ready || restart.busy)
                         }
                     }
-                    RemoteWaveform(levels: monitoring ? microphone.levels : []).frame(height: 90)
+                    RemoteWaveform(levels: monitoring ? microphone.levels : []).frame(height: 58)
                     RemoteLevelMeter(level: monitoring ? microphone.level : 0)
+                    reloadSwitch
                 }
             }
             if setup.step == .getTools || setup.step == .install || setup.step == .repair {
@@ -351,6 +370,12 @@ struct MicrophonePanel: View {
 
     private func alert(_ confirmation: Confirmation) -> Alert {
         switch confirmation {
+        case .reloadBluetooth:
+            return Alert(title: Text("Reload Bluetooth settings on every microphone hold?"),
+                         message: Text("Glide will reload Bluetooth settings at the start and end of each Siri microphone hold, including tests. Bluetooth devices may disconnect. System-wide live diagnostics can expose other devices’ traffic. No profile is required."),
+                         primaryButton: .destructive(Text("Enable")) {
+                             if canChangeReload && model.windowVisible { bluetoothReload = .confirmed }
+                         }, secondaryButton: .cancel())
         case .restart:
             return Alert(title: Text("Restart Mac audio?"),
                          message: Text("Glide Microphone is installed. Restarting audio briefly interrupts calls, playback and recordings in all apps. You can also wait until your next Mac restart."),

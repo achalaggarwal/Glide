@@ -179,6 +179,9 @@ final class GlideModel: ObservableObject {
         reader.onEdge = { [weak self] control, down in self?.edge(control, down: down) }
         microphone.onRelease = { [weak self] in self?.reader.voiceReleased() }
         microphone.onStreamLost = { [weak self] in self?.cancelSiriMapping() }
+        microphone.onCleanupFailure = { [weak self] in
+            self?.issue = "Microphone paused. Glide couldn’t verify Bluetooth diagnostics cleanup. Check the Mac’s Bluetooth diagnostic settings before testing again."
+        }
         output.onError = { [weak self] in self?.issue = $0 }
         pad.onFrame = { [weak self] in self?.sample($0, $1, $2, $3) }
         restart()

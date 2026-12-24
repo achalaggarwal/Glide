@@ -296,6 +296,66 @@ final class SiriMicrophoneTests: XCTestCase {
         }
     }
 
+    func testEmptyReleaseKeepsLatestDiagnosisOnlyForThisPress() {
+        for inBand in [false, true] {
+            let first = Hold(), next = Hold()
+            var holds = [first, next]
+            let mic = SiriMicrophone { holds.removeFirst() }
+            let product = RemoteMode.voiceModel.rawValue
+            mic.edge(down: true, destination: .meter, product: product)
+            first.send(.requested)
+            first.send(.pending("No Bluetooth audio"))
+            first.send(.pending("No A1513 stream"))
+            XCTAssertEqual(mic.meterStatus, "Waiting for audio…")
+            if inBand { first.send(.released) }
+            mic.edge(down: false, destination: .meter, product: product)
+            XCTAssertEqual(mic.meterStatus, "No A1513 stream")
+            XCTAssertEqual(first.stops, 1)
+
+            mic.edge(down: true, destination: .meter, product: product)
+            next.send(.requested)
+            first.send(.pending("A1513 sent no audio"))
+            next.send(.released)
+            XCTAssertEqual(mic.meterStatus, "No audio received")
+        }
+    }
+
+    func testCleanupFailureAfterReleaseBlocksFurtherHoldsAndWarnsOnce() {
+        let hold = Hold()
+        let mic = SiriMicrophone { hold }
+        var warnings = 0
+        mic.onCleanupFailure = { warnings += 1 }
+        mic.edge(down: true, destination: .meter, product: RemoteMode.voiceModel.rawValue)
+        hold.send(.requested)
+        hold.send(.released)
+        hold.send(.cleanupFailed)
+        hold.send(.cleanupFailed)
+        XCTAssertEqual(warnings, 1)
+        mic.stop()
+        mic.edge(down: true, destination: .virtualInput, product: RemoteMode.voiceModel.rawValue)
+        XCTAssertEqual(hold.starts, 1)
+        XCTAssertEqual(mic.status, .failed("Check Bluetooth diagnostic settings"))
+    }
+
+    func testPendingDiagnosisDoesNotReplaceAudioOrFailAShortcut() {
+        for destination in [MicrophoneDestination.meter, .virtualInput] {
+            let hold = Hold()
+            let mic = SiriMicrophone { hold }
+            mic.onStreamLost = { XCTFail("A pending diagnosis must not cancel a shortcut") }
+            mic.edge(down: true, destination: destination, product: RemoteMode.voiceModel.rawValue)
+            hold.send(.requested)
+            hold.send(.pending("No Bluetooth audio"))
+            if destination == .meter {
+                hold.send(.level(0))
+                hold.send(.pending("No A1513 stream"))
+                XCTAssertEqual(mic.status, .live)
+            }
+            hold.send(.released)
+            XCTAssertEqual(mic.status, .idle)
+            XCTAssertEqual(hold.stops, 1)
+        }
+    }
+
     func testWaveformRetainsOnlyRecentLevelsAndClearsOnNextPress() {
         let hold = Hold()
         let mic = SiriMicrophone { hold }

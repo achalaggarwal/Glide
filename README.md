@@ -2,7 +2,7 @@
 
 Use your Siri Remote as a mouse and shortcut controller for your Mac. Glide lives in the menu bar. You can map each button globally or per app, assign different actions to a press and a hold, and use the touch surface for pointing, scrolling or swiping.
 
-**Glide 0.4.0, build 10** offers [microphone setup](#original-siri-remote-microphone) on first launch for the original Siri Remote (A1513). If an earlier build says **Waiting for Core Audio**, quit Glide, replace it with this download and update the helper when prompted.
+**Glide 0.4.0** offers [microphone setup](#original-siri-remote-microphone) on first launch for the original Siri Remote (A1513). If an earlier build says **Waiting for Core Audio**, quit Glide, replace it with this download and update the helper when prompted.
 
 ## Download for macOS
 
@@ -40,7 +40,7 @@ The black **A1513** has a glass touch surface and no white ring around Menu. Hol
 3. If the input is missing, Glide offers **Restart Audio**. It briefly interrupts calls, recordings and playback. Choose **Later** to wait for your next normal Mac restart.
 4. Connect the A1513. Enable **Microphone → Unmute while holding Siri** and select **Glide Microphone** in the receiving app.
 
-See [setup, privacy and removal](Microphone/README.md) for details.
+If Test shows **No Bluetooth audio**, see [the optional Bluetooth settings reload](Microphone/README.md#if-test-shows-no-bluetooth-audio) in build 11. It is off by default. See [setup, privacy and removal](Microphone/README.md) for details.
 
 ## Build from source
 

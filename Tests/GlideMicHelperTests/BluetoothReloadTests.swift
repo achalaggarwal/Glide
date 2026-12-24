@@ -1,0 +1,55 @@
+import Darwin
+import XCTest
+@testable import GlideMicHelper
+
+/// Fabricated process records and injected requests only. No signal or service access.
+final class BluetoothReloadTests: XCTestCase {
+    private var service: kinfo_proc {
+        var record = kinfo_proc()
+        record.kp_proc.p_pid = 123
+        record.kp_proc.p_stat = Int8(SRUN)
+        record.kp_proc.p_sigignore = 1 << (SIGUSR1 - 1)
+        record.kp_proc.p_un.__p_starttime = timeval(tv_sec: 100, tv_usec: 42)
+        record.kp_eproc.e_ppid = 1
+        record.kp_eproc.e_ucred.cr_uid = 0
+        return record
+    }
+
+    func testOnlyStableServiceWithNonDefaultDispositionIsEligible() {
+        var info = service
+        XCTAssertNil(BluetoothReload.eligible(info, now: 129))
+        XCTAssertNotNil(BluetoothReload.eligible(info, now: 131))
+        info.kp_proc.p_sigignore = 1 << (SIGUSR2 - 1)
+        XCTAssertNil(BluetoothReload.eligible(info, now: 131))
+        info.kp_proc.p_sigcatch = 1 << (SIGUSR1 - 1)
+        XCTAssertNotNil(BluetoothReload.eligible(info, now: 131))
+        info.kp_proc.p_flag = P_WEXIT
+        XCTAssertNil(BluetoothReload.eligible(info, now: 131))
+        info.kp_proc.p_flag = P_TRACED
+        XCTAssertNil(BluetoothReload.eligible(info, now: 131))
+        info = service
+        info.kp_eproc.e_ppid = 15
+        XCTAssertNil(BluetoothReload.eligible(info, now: 131))
+        info = service
+        info.kp_eproc.e_ucred.cr_uid = 501
+        XCTAssertNil(BluetoothReload.eligible(info, now: 131))
+        info = service
+        info.kp_proc.p_stat = Int8(SZOMB)
+        XCTAssertNil(BluetoothReload.eligible(info, now: 131))
+    }
+
+    func testReplacementOrMissingProcessIsNeverSelected() throws {
+        let identity = try XCTUnwrap(BluetoothReload.eligible(service, now: 140))
+        let changed: [BluetoothReload.Identity?] = [
+            nil, .init(pid: 124, seconds: 100, microseconds: 42),
+            .init(pid: 123, seconds: 100, microseconds: 43)
+        ]
+        for replacement in changed {
+            let target = BluetoothReload(original: identity, current: { replacement }) {
+                XCTFail("Attempted a reload on a replacement process")
+                return false
+            }
+            XCTAssertFalse(target.reload())
+        }
+    }
+}

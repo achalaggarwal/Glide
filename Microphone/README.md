@@ -1,12 +1,12 @@
 # A1513 microphone preview
 
-Glide offers microphone setup on first launch for the original black Siri Remote (A1513), the model without a white ring around Menu. Choose **Use Controls Only** to skip it and return through **Microphone** at any time. If you have the old **Waiting for Core Audio** screen, quit Glide, replace it with [build 10](https://github.com/achalaggarwal/Glide/releases/download/v0.4.0/Glide-0.4.0-macOS.zip) and update the helper.
+Glide offers microphone setup on first launch for the original black Siri Remote (A1513), the model without a white ring around Menu. Choose **Use Controls Only** to skip it and return through **Microphone** at any time. If you have the old **Waiting for Core Audio** screen, quit Glide, replace it with [the current download](https://github.com/achalaggarwal/Glide/releases/download/v0.4.0/Glide-0.4.0-macOS.zip) and update the helper.
 
 ## Before you test
 
 **Live capture can interrupt Bluetooth devices.** The microphone starts off. An earlier development build captured A1513 audio and delivered it to a separate Core Audio client. During a later hardware test, the Mac’s Bluetooth service crashed and a reload signal from the previous helper interrupted its recovery. The initial crash remains unexplained.
 
-This version removes the service signal. The helper synchronizes and checks a temporary preference, but cannot confirm when the running Bluetooth service applies or clears it. Live speech and diagnostics cleanup with this version still need hardware verification. A hold may time out without receiving audio. Avoid live tests on a Mac that depends on an uninterrupted Bluetooth connection.
+By default the helper synchronizes a temporary preference without signaling the Bluetooth service. The optional settings reload in build 11 is experimental. Live speech and diagnostics cleanup with this version still need hardware verification. Avoid live tests on a Mac that depends on an uninterrupted Bluetooth connection.
 
 ## Installation and controls
 
@@ -19,11 +19,19 @@ This version removes the service signal. The helper synchronizes and checks a te
 
 Holding Siri unmutes the virtual input immediately, independently of the shortcut’s hold delay. Release sends silence. **Microphone → Test…** runs a local meter instead of sending the shortcut and audio to other apps. **Stop Test** returns to normal controls.
 
+## If Test shows No Bluetooth audio
+
+The meter checks remote audio before it reaches the virtual input. Restarting Core Audio will not resolve a capture failure. On one Intel Mac running macOS 26.7.3 the Bluetooth service authenticated PacketLogger but refused live capture with “Bluetooth Profile Required.”
+
+Build 11 includes **Microphone → Reload Bluetooth settings on each hold**. This is off by default. If you can tolerate a possible disconnection, enable it, choose **Test…**, hold Siri and speak for six seconds, then release. Check for a moving waveform and a received duration. Turn the option off to return to the default behavior. No configuration profile is installed.
+
+This option requests a preference reload when a microphone hold starts and again after removing the temporary setting. The helper uses a private macOS interface to target the same running Apple service by audit token. It refuses to start if it cannot verify the service, if it is less than 30 seconds old, or if the reload signal has the default disposition. It never retries against a replacement service. A request can be ignored, and Glide cannot confirm when macOS applies or clears the setting. **Bluetooth reload unavailable** means the helper could not safely request the reload.
+
 ## What runs on your Mac
 
 The on-demand helper accepts the exact app build packaged with it. Each confirmed meter hold or enabled Siri hold requests system-wide live Bluetooth diagnostics for up to one minute. Other Bluetooth traffic may be visible to PacketLogger. The helper refuses existing diagnostics, filters for A1513 speech and requests cleanup on release, disconnect or timeout. Glide keeps audio in memory and does not save packet traces. Other apps using the virtual input can hear and record audio while it is unmuted.
 
-If Glide reports a diagnostics cleanup failure, stop testing. Check the Bluetooth diagnostic preferences before continuing. Glide never signals the Bluetooth service. Only confirming **Restart Audio** requests a Core Audio restart. The helper permits one attempt per helper process and refuses it during active capture or Bluetooth diagnostics. The installer and ordinary launches never restart audio automatically.
+If Glide reports a diagnostics cleanup failure, stop testing. Check the Bluetooth diagnostic preferences before continuing. Only confirming **Restart Audio** requests a Core Audio restart. The helper permits one attempt per helper process and refuses it during active capture or Bluetooth diagnostics. The installer and ordinary launches never restart audio or reload Bluetooth settings.
 
 ## Repair or update
 
