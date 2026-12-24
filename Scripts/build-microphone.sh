@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 022
 
-# Called with a freshly signed, native-architecture app.
-[[ $# == 2 ]] || { echo "Use Scripts/build.sh --microphone" >&2; exit 2; }
+# Called with the freshly signed universal app.
+[[ $# == 2 ]] || { echo "Use Scripts/build.sh" >&2; exit 2; }
 output="$1"
 bin="$2"
 app="$output/Glide.app"
@@ -18,13 +18,19 @@ fi
 source_dir="$PWD/Microphone/Installer"
 identity="${GLIDE_SIGN_IDENTITY:--}"
 
-# Pin the XPC client after the final app signing pass.
-codesign --verify --strict -R="identifier \"$client\"" "$app"
-hash=$(codesign -d --verbose=4 "$app/Contents/MacOS/Glide" 2>&1 | awk -F= '$1 == "CDHash" {print tolower($2)}')
-if [[ ! "$hash" =~ ^[0-9a-f]{40}$ ]]; then
-    echo "Cannot read a single CDHash for the signed Glide executable." >&2
+# Each signed slice has a distinct CDHash. Pin both after the final signing pass.
+client_hash() {
+    codesign --display --arch "$1" --verbose=4 "$app" 2>&1 |
+        awk -F= '$1 == "CDHash" {print tolower($2)}'
+}
+arm_hash="$(client_hash arm64)"
+intel_hash="$(client_hash x86_64)"
+if [[ ! "$arm_hash" =~ ^[0-9a-f]{40}$ || ! "$intel_hash" =~ ^[0-9a-f]{40}$ || "$arm_hash" == "$intel_hash" ]]; then
+    echo "Expected one distinct Glide CDHash per architecture." >&2
     exit 1
 fi
+client_rule="identifier \"$client\" and (cdhash H\"$arm_hash\" or cdhash H\"$intel_hash\")"
+codesign --verify --strict --all-architectures -R="$client_rule" "$app"
 
 stage="$(mktemp -d "$PWD/.build/GlidePackage.XXXXXXXX")"
 trap '/bin/rm -rf "$stage"' EXIT
@@ -39,7 +45,7 @@ chmod 1755 "$root/Library/PrivilegedHelperTools"
 install -m 755 "$bin/GlideMicHelper" "$root$tools/GlideMicHelper"
 /usr/bin/strip -S "$root$tools/GlideMicHelper"
 codesign --force --options runtime --timestamp=none --identifier "$label" --sign "$identity" "$root$tools/GlideMicHelper"
-codesign --verify --strict "$root$tools/GlideMicHelper"
+codesign --verify --strict --all-architectures "$root$tools/GlideMicHelper"
 cat > "$plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -50,7 +56,8 @@ cat > "$plist" <<EOF
     <key>ProgramArguments</key>
     <array>
         <string>$tools/GlideMicHelper</string>
-        <string>$hash</string>
+        <string>$arm_hash</string>
+        <string>$intel_hash</string>
     </array>
 </dict>
 </plist>
@@ -66,7 +73,7 @@ cat > "$scripts/postinstall" <<EOF
 #!/bin/sh -p
 set -eu
 "\${0%/*}/InstallPacketLogger" postinstall "\$2" "\$3"
-# Refresh a prior registration so launchd reads the new client's CDHash.
+# Refresh a prior registration so launchd reads both client hashes.
 if /bin/launchctl print system/$label >/dev/null 2>&1; then
     /bin/launchctl bootout system/$label
 fi
@@ -75,19 +82,19 @@ EOF
 chmod 755 "$scripts/postinstall"
 
 # Register only the verified helper and daemon definition,
-# including the CDHash of the one client this package trusts.
+# including the two slices of the one client this package trusts.
 plist_hash="$(file_hash "$plist")"
 helper_hash="$(file_hash "$root$tools/GlideMicHelper")"
 build_package() {
     local name="$1" identifier="$2"
     shift 2
-    local flags=(-Wall -Wextra -Werror -O2 -std=c11 -mmacosx-version-min=14.0
+    local flags=(-Wall -Wextra -Werror -O2 -std=c11 -mmacosx-version-min=14.0 -arch arm64 -arch x86_64
         "-DGLIDE_PLIST_HASH=\"$plist_hash\"" "-DGLIDE_HELPER_HASH=\"$helper_hash\"")
-    flags+=("-DGLIDE_APP_ID=\"$client\"" "-DGLIDE_APP_HASH=\"$hash\"")
+    flags+=("-DGLIDE_APP_ID=\"$client\"" "-DGLIDE_APP_ARM_HASH=\"$arm_hash\"" "-DGLIDE_APP_INTEL_HASH=\"$intel_hash\"")
     xcrun clang "${flags[@]}" -framework CoreFoundation -framework Security \
         "$source_dir/InstallPacketLogger.c" -o "$scripts/InstallPacketLogger"
     codesign --force --options runtime --timestamp=none --sign "$identity" "$scripts/InstallPacketLogger"
-    codesign --verify --strict "$scripts/InstallPacketLogger"
+    codesign --verify --strict --all-architectures "$scripts/InstallPacketLogger"
     pkgbuild --identifier "$identifier" --version 1 --install-location / --ownership recommended \
         --root "$root" --scripts "$scripts" "$@" "$stage/$name.pkg"
 
@@ -96,13 +103,21 @@ build_package() {
     local payload="$stage/$identifier/Payload"
     cmp "$payload/Library/LaunchDaemons/$label.plist" "$plist"
     cmp "$payload$tools/GlideMicHelper" "$root$tools/GlideMicHelper"
-    codesign --verify --strict "$payload$tools/GlideMicHelper"
-    codesign --verify --strict -R="identifier \"$client\" and cdhash H\"$hash\"" "$payload/Applications/Glide.app"
+    local checker="$stage/$identifier/Scripts/InstallPacketLogger"
+    cmp "$checker" "$scripts/InstallPacketLogger"
+    for arch in arm64 x86_64; do
+        lipo -verify_arch "$arch" "$payload/Applications/Glide.app/Contents/MacOS/Glide"
+        lipo -verify_arch "$arch" "$payload$tools/GlideMicHelper"
+        lipo -verify_arch "$arch" "$payload/$driver/Contents/MacOS/GlideMicrophone"
+        lipo -verify_arch "$arch" "$checker"
+    done
+    codesign --verify --strict --all-architectures "$payload$tools/GlideMicHelper"
+    codesign --verify --strict --all-architectures -R="$client_rule" "$payload/Applications/Glide.app"
     if find "$payload" \( -iname '*packetlogger*' -o -iname 'PacketDecoder*' -o -iname '*.mobileconfig' \) -print -quit | grep -q .; then
         echo "Refusing to distribute Apple tools or a configuration profile." >&2
         exit 1
     fi
-    codesign --verify --strict "$payload/$driver"
+    codesign --verify --strict --all-architectures "$payload/$driver"
     lsbom -p fugM "$stage/$identifier/Bom" | awk '
         $2 != 0 || $3 != 0 || $4 !~ /^[-d]rwxr-xr-[tx]$|^-rw-r--r--$/ { print "Unexpected payload permissions:", $0; bad=1 }
         END { if (bad || !NR) exit 1 }
@@ -131,13 +146,11 @@ build_package "Glide Microphone" "$label" --component-plist "$components"
 mkdir -p "$stage/resources"
 install -m 644 "$source_dir/Welcome.html" "$source_dir/Finish.html" "$stage/resources/"
 mv "$stage/Glide Microphone.pkg" "$stage/GlideAudio.pkg"
-arch="$(lipo -archs "$app/Contents/MacOS/Glide")"
-[[ "$arch" == arm64 || "$arch" == x86_64 ]] || exit 1
 cat > "$stage/Distribution" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
     <title>Glide</title>
-    <options customize="never" require-scripts="false" hostArchitectures="$arch"/>
+    <options customize="never" require-scripts="false" hostArchitectures="arm64,x86_64"/>
     <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
     <volume-check><allowed-os-versions><os-version min="14.0"/></allowed-os-versions></volume-check>
     <welcome file="Welcome.html" mime-type="text/html"/>

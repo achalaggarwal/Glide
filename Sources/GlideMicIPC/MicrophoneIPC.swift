@@ -11,6 +11,15 @@ public enum MicrophoneIPC {
         "/Volumes/Additional Tools/Hardware/PacketLogger.app/Contents"
     ]
 
+    /// The installer pins both signed slices of the same universal app.
+    public static func clientRequirement(for hashes: [String]) -> String? {
+        guard hashes.count == 2, hashes[0] != hashes[1],
+              hashes.allSatisfy({ hash in
+                  hash.utf8.count == 40 && hash.allSatisfy { $0.isASCII && $0.isHexDigit && !$0.isUppercase }
+              }) else { return nil }
+        return hashes.map { "cdhash H\"\($0)\"" }.joined(separator: " or ")
+    }
+
     /// Both the confirmed meter and opt-in virtual input use live diagnostics.
     public static func usesLiveDiagnostics(meter: Bool) -> Bool {
         return true

@@ -70,7 +70,8 @@ static bool validApp(bool post) {
     if (lstat(APP, &st)) return !post && errno == ENOENT;
     if (!S_ISDIR(st.st_mode)) return false;
     return matchesSignature(APP, true, post
-        ? CFSTR("identifier \"" GLIDE_APP_ID "\" and cdhash H\"" GLIDE_APP_HASH "\"")
+        ? CFSTR("identifier \"" GLIDE_APP_ID "\" and (cdhash H\"" GLIDE_APP_ARM_HASH
+                "\" or cdhash H\"" GLIDE_APP_INTEL_HASH "\")")
         : CFSTR("identifier \"" GLIDE_APP_ID "\""));
 }
 

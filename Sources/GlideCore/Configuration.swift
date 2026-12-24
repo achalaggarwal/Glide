@@ -90,14 +90,12 @@ public struct PadOptions: Equatable, Codable {
 
 public struct Configuration: Equatable, Codable {
     public var pad = PadOptions()
-    #if GLIDE_MICROPHONE
     // Require explicit consent even when upgrading from a development build.
     private var a1513AudioOptIn: Bool?
     public var microphoneEnabled: Bool? {
         get { a1513AudioOptIn }
         set { a1513AudioOptIn = newValue }
     }
-    #endif
     public var holdSeconds = 0.4
     // The empty key is the global profile. An absent entry inherits the global action.
     public private(set) var mappings: [String: [String: Assignment]] = [:]

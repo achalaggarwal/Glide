@@ -50,11 +50,15 @@ On clickpad models (2nd generation or later), check each ring direction and the 
 
 ## A1513 microphone
 
-The [microphone preview](Microphone/README.md) builds the same Glide app with `GLIDE_MICROPHONE` enabled in an isolated Swift package. Use `./Scripts/build.sh --microphone --test` for offline checks. Keep Bluetooth service signals, radio resets and real device holds out of automated tests. Never submit device identifiers, live traces, audio or Apple tools.
+The [microphone preview](Microphone/README.md) is part of the main Swift package. Run `swift test` for offline checks. Keep Bluetooth service signals, radio resets and real device holds out of automated tests. Never submit device identifiers, live traces, audio or Apple tools.
 
 ## Prepare a release
 
-Update the version in `Resources/Info.plist` and the download name in the README. Commit the intended changes. From a clean Git checkout, run `./Scripts/source-release.sh`. It exports the release files from HEAD, tests the extracted source, builds for Apple silicon and Intel, then checks the packaged app’s signature, architectures, build paths and executable permissions. It runs the benchmark on the host architecture and verifies the native microphone preview and installer from the extracted source. The release includes the preview as source only. This leaves your local `dist/Glide.app` alone.
+Ship new features in the standard Glide app. Test their entry points in the downloaded build. Use runtime opt-in for features that need extra permissions or setup. Update the version and build in `Resources/Info.plist` and the download name in the README.
+
+From a clean Git checkout, run `./Scripts/source-release.sh`. It exports HEAD, runs the full test suite, builds the universal app and checks the unpacked ZIP. The `--verify-setup` check requires the Microphone tab, an off-by-default microphone and an intact bundled installer. It stages a temporary copy without opening Installer or accessing hardware. The script also checks both client signatures against the helper’s pins, checks for local paths and runs an offline benchmark. It leaves your local `dist/Glide.app` alone.
+
+The installer packages the signed client before the installer is embedded. This lets the helper pin both architecture signatures of the installed app. After adding the installer and its digest, the script signs the download again. Changing the installed client requires rebuilding the package.
 
 Use the versioned `-macOS.zip` and `-source.zip` files in `dist/` and their matching SHA-256 checksums. Review the source, commit metadata and screenshots for personal data before publishing. Use generic sRGB for screenshots to avoid embedding display hardware profiles. Release builds use the default bundle identifier and an ad hoc signature.
 

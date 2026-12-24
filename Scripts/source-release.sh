@@ -19,12 +19,12 @@ trap '/bin/rm -rf "$stage"' EXIT
 TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --format=%cI "$commit")" \
     -o "$stage/$archive" "$commit^{tree}" -- \
     .gitattributes .gitignore .github/workflows/check.yml LICENSE README.md CONTRIBUTING.md \
-    Package.swift Resources/Info.plist Scripts/Icon.swift Scripts/build.sh Scripts/source-release.sh \
+    Package.swift Package.resolved Resources/Info.plist Scripts/Icon.swift Scripts/build.sh Scripts/source-release.sh \
     Sources/Glide Sources/GlideCore Sources/TouchBridge Tests/GlideTests Tests/GlideCoreTests \
-    Resources/Speex-LICENSE.txt Scripts/AudioPackage.swift Scripts/build-audio.sh \
+    Resources/Speex-LICENSE.txt \
     Scripts/build-microphone.sh Scripts/build-mic-driver.sh Sources/GlideMicHelper \
     Sources/GlideMicIPC Sources/MicBuffer Tests/GlideMicHelperTests Microphone/README.md \
-    Microphone/Driver Microphone/Installer Microphone/Sources/Glide Microphone/Tests/GlideTests \
+    Microphone/Driver Microphone/Installer \
     docs/glide.png docs/clickpad.png
 (
     cd "$stage"
@@ -43,17 +43,13 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
     fi
     unset GLIDE_SIGN_IDENTITY
     swift test
-    ./Scripts/build.sh --universal
+    ./Scripts/build.sh
     codesign --verify --strict dist/Glide.app
     cmp LICENSE dist/Glide.app/Contents/Resources/LICENSE
     test "$(plutil -extract CFBundleShortVersionString raw dist/Glide.app/Contents/Info.plist)" = "$version"
     test "$(plutil -extract CFBundleIdentifier raw dist/Glide.app/Contents/Info.plist)" = local.glide.remote
-    # Verify the optional source build without running the app or installing
-    # the package. Only the standard universal bundle goes into the download.
-    ./Scripts/build.sh --microphone --test
-    ./Scripts/build.sh --microphone
-    test -s dist/Glide/Glide.pkg
-    cmp Resources/Speex-LICENSE.txt dist/Glide/Glide.app/Contents/Resources/Speex-LICENSE.txt
+    test -s dist/Glide.app/Contents/Resources/Glide.pkg
+    cmp Resources/Speex-LICENSE.txt dist/Glide.app/Contents/Resources/Speex-LICENSE.txt
     cd dist
     /usr/bin/zip -Xqr "$stage/$binary" Glide.app
 )
@@ -70,6 +66,34 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
     done
     if LC_ALL=C grep -aEq '/Users/|/private/(tmp|var/folders)/|/\.build/' "$executable"; then
         echo "Unexpected local path in release executable." >&2
+        exit 1
+    fi
+    # Exercise the actual ZIP before publication. This mode never starts
+    # remote access, opens Installer, loads an audio driver or captures sound.
+    test "$("$executable" --verify-setup)" = "Verified Glide microphone setup"
+    pkgutil --expand-full Glide.app/Contents/Resources/Glide.pkg verified
+    payload=verified/GlideAudio.pkg/Payload
+    installed="$payload/Applications/Glide.app"
+    plist="$payload/Library/LaunchDaemons/local.glide.remote.Mic.plist"
+    helper="$payload/Library/PrivilegedHelperTools/local.glide.remote.Mic/GlideMicHelper"
+    driver="$payload/Library/Audio/Plug-Ins/HAL/GlideRemoteMicrophone.driver"
+    for item in "$installed" "$helper" "$driver" verified/GlideAudio.pkg/Scripts/InstallPacketLogger; do
+        codesign --verify --strict --all-architectures "$item"
+    done
+    test ! -e "$installed/Contents/Resources/Glide.pkg"
+    for field in CFBundleVersion CFBundleShortVersionString CFBundleIdentifier; do
+        test "$(plutil -extract "$field" raw "$installed/Contents/Info.plist")" = \
+             "$(plutil -extract "$field" raw Glide.app/Contents/Info.plist)"
+    done
+    index=1
+    for arch in arm64 x86_64; do
+        expected="$(plutil -extract "ProgramArguments.$index" raw "$plist")"
+        signer="$(codesign -d --arch "$arch" --verbose=4 "$installed" 2>&1 | awk -F= '$1 == "CDHash" {print $2}')"
+        test -n "$signer" && test "$signer" = "$expected" || exit 1
+        index=$((index + 1))
+    done
+    if LC_ALL=C grep -arEl '/Users/|/private/(tmp|var/folders)/|/\.build/' verified; then
+        echo "Unexpected local path in embedded installer." >&2
         exit 1
     fi
     "$executable" --benchmark

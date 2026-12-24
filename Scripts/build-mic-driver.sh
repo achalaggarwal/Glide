@@ -17,10 +17,12 @@ mkdir -p "$bundle/Contents/MacOS"
 info="$bundle/Contents/Info.plist"
 cp "$source_dir/Info.plist" "$info"
 plutil -lint "$info"
-xcrun clang "${flags[@]}" -O2 -fvisibility=hidden -bundle -framework CoreAudio \
+xcrun clang "${flags[@]}" -arch arm64 -arch x86_64 -O2 -fvisibility=hidden -bundle -framework CoreAudio \
     "$source_dir/Driver.c" "$source_dir/Properties.c" -o "$executable"
+/usr/bin/strip -S "$executable"
+for arch in arm64 x86_64; do lipo -verify_arch "$arch" "$executable"; done
 codesign --force --sign "${GLIDE_SIGN_IDENTITY:--}" "$bundle"
-codesign --verify --strict "$bundle"
+codesign --verify --strict --all-architectures "$bundle"
 
 # Load the built bundle in a private process using a mock host. Never touch HAL.
 xcrun clang "${flags[@]}" "$source_dir/DriverTests.c" -o "$output/GlideMicrophoneTests"

@@ -6,28 +6,26 @@ struct AssignmentEditor: View {
     @ObservedObject var model: GlideModel
     let input: Control
     let app: String
+    let showMicrophoneSetup: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var draft: Assignment
     @State private var recording = false
     @State private var confirmPower = false
     private let hasClickpad: Bool
-    #if GLIDE_MICROPHONE
     @State private var microphoneDraft: Bool?
     @State private var microphoneAvailable = false
     @State private var confirmMicrophone = false
     @State private var restoreMapping = false
-    #endif
 
-    init(model: GlideModel, input: Control, app: String) {
+    init(model: GlideModel, input: Control, app: String, showMicrophoneSetup: @escaping () -> Void) {
+        self.showMicrophoneSetup = showMicrophoneSetup
         self.model = model
         self.input = input
         self.app = app
         self.hasClickpad = model.hasClickpad
         _draft = State(initialValue: model.assignment(input, app: app))
-        #if GLIDE_MICROPHONE
         let offersMicrophone = input == .siri && model.remoteModel == .a1513
         _microphoneDraft = State(initialValue: offersMicrophone ? model.config.microphoneEnabled == true : nil)
-        #endif
     }
 
     var body: some View {
@@ -42,16 +40,25 @@ struct AssignmentEditor: View {
                     Toggle("Repeat while held", isOn: $draft.repeats)
                 }
             }
-            #if GLIDE_MICROPHONE
             if let enabled = Binding($microphoneDraft) {
                 Divider()
-                MicrophoneSwitch(label: "Unmute Glide Microphone while held", enabled: enabled,
-                                 available: microphoneAvailable)
-                    .disabled(recording)
-                    .onAppear { microphoneAvailable = MicrophoneSetup().available }
-                    .alert(isPresented: $confirmMicrophone) { MicrophoneSwitch.confirmation(enable: save) }
+                Group {
+                    if microphoneAvailable || enabled.wrappedValue {
+                        MicrophoneSwitch(label: "Unmute Glide Microphone while held", enabled: enabled,
+                                         available: microphoneAvailable)
+                            .alert(isPresented: $confirmMicrophone) { MicrophoneSwitch.confirmation(enable: save) }
+                    } else {
+                        let changed = restoreMapping || draft != model.assignment(input, app: app)
+                        Button(changed ? "Save & Set Up Microphone…" : "Set Up Microphone…") {
+                            if changed { save() } else { dismiss() }
+                            showMicrophoneSetup()
+                        }
+                        .disabled(!draft.press.isComplete || !draft.hold.isComplete)
+                    }
+                }
+                .disabled(recording)
+                .onAppear { microphoneAvailable = MicrophoneSetup().available }
             }
-            #endif
             Divider()
             HStack {
                 Button(app.isEmpty ? "Restore Default" : "Use All Apps", action: restore)
@@ -59,12 +66,10 @@ struct AssignmentEditor: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    #if GLIDE_MICROPHONE
                     if microphoneDraft == true && model.config.microphoneEnabled != true {
                         confirmMicrophone = true
                         return
                     }
-                    #endif
                     if input == .power && (draft.press != .none || draft.hold != .none) {
                         confirmPower = true
                     } else { save() }
@@ -86,7 +91,6 @@ struct AssignmentEditor: View {
     }
 
     private func restore() {
-        #if GLIDE_MICROPHONE
         if microphoneDraft != nil {
             var inherited = model.config
             inherited.assign(nil, to: input, app: app)
@@ -94,7 +98,6 @@ struct AssignmentEditor: View {
             restoreMapping = true
             return
         }
-        #endif
         model.config.assign(nil, to: input, app: app)
         dismiss()
     }
@@ -107,7 +110,6 @@ struct AssignmentEditor: View {
     }
 
     private func save() {
-        #if GLIDE_MICROPHONE
         if let enabled = microphoneDraft {
             var updated = model.config
             if restoreMapping { updated.assign(nil, to: input, app: app) }
@@ -120,7 +122,6 @@ struct AssignmentEditor: View {
             dismiss()
             return
         }
-        #endif
         model.config.assign(normalized, to: input, app: app)
         dismiss()
     }

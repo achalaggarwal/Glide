@@ -5,9 +5,7 @@ import GlideCore
 
 enum SectionTab: String, CaseIterable {
     case buttons = "Buttons", pad = "Trackpad"
-    #if GLIDE_MICROPHONE
     case microphone = "Microphone"
-    #endif
     case test = "Test"
     static let initial = SectionTab.buttons
 }
@@ -66,9 +64,7 @@ struct SettingsView: View {
                         mappings(Control.touchSurfaceButtons)
                     }
                 case .pad: trackpad
-                #if GLIDE_MICROPHONE
                 case .microphone: MicrophonePanel(model: model, microphone: model.microphone, color: color)
-                #endif
                 case .test: TestPanel(model: model, activity: model.activity)
                 }
                 Spacer(minLength: 0)
@@ -92,7 +88,9 @@ struct SettingsView: View {
             hover = nil
             showClickpad = false
         }
-        .sheet(item: $editor) { AssignmentEditor(model: model, input: $0, app: app) }
+        .sheet(item: $editor) { input in
+            AssignmentEditor(model: model, input: input, app: app) { section = .microphone }
+        }
         .sheet(isPresented: $pairing) {
             PairRemoteView(model: model, testButtons: { section = .test }) {
                 openSettings("com.apple.BluetoothSettings")
@@ -192,12 +190,10 @@ struct SettingsView: View {
                         }
                         Text(value.press.label).foregroundStyle(value.press == .none ? .tertiary : .secondary)
                             .lineLimit(1).truncationMode(.middle).layoutPriority(-1)
-                        #if GLIDE_MICROPHONE
                         if input == .siri && model.remoteModel == .a1513 && model.config.microphoneEnabled == true {
                             Image(systemName: "mic.fill").foregroundStyle(.secondary)
                                 .accessibilityLabel("Unmute Glide Microphone while held")
                         }
-                        #endif
                         if value.hold != .none {
                             Image(systemName: "timer").foregroundStyle(.secondary).help("Hold for " + value.hold.label)
                         }
@@ -270,9 +266,7 @@ struct SettingsView: View {
     }
 
     private var needsAccessibility: Bool {
-        #if GLIDE_MICROPHONE
         if section == .microphone { return false }
-        #endif
         return !model.trusted
     }
 

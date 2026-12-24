@@ -1,0 +1,14 @@
+{
+  "originHash" : "0079222871be8a15158d7f7fbcd037522b0007f6b830a0b354c4dee0c09f4392",
+  "pins" : [
+    {
+      "identity" : "cspeex",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/sbooth/CSpeex.git",
+      "state" : {
+        "revision" : "ba33fd93d54d8e7fc93b8a1d27991e756bac7345"
+      }
+    }
+  ],
+  "version" : 3
+}

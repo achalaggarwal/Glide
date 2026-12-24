@@ -20,11 +20,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(GlideApp.title, "Glide")
         XCTAssertEqual(SectionTab.initial, .buttons)
         XCTAssertEqual(RemoteReader.products, RemoteReport.products)
-        #if GLIDE_MICROPHONE
         XCTAssertEqual(SectionTab.allCases, [.buttons, .pad, .microphone, .test])
-        #else
-        XCTAssertEqual(SectionTab.allCases, [.buttons, .pad, .test])
-        #endif
     }
 
     func testButtonMatchingSkipsChargingInterfaceAndNonButtonCollections() {
@@ -63,10 +59,8 @@ final class SettingsTests: XCTestCase {
         let data = try JSONEncoder().encode(settings)
         var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         legacy["microphoneEnabled"] = true
-        #if GLIDE_MICROPHONE
         legacy["a1513MicrophoneEnabled"] = true
         legacy["a1513LiveInputEnabled"] = true
-        #endif
         let bytes = try JSONSerialization.data(withJSONObject: legacy)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try bytes.write(to: file)
@@ -74,9 +68,7 @@ final class SettingsTests: XCTestCase {
         let model = GlideModel(settingsURL: file)
         XCTAssertNil(model.issue)
         XCTAssertTrue(model.config.pad.tapToClick)
-        #if GLIDE_MICROPHONE
         XCTAssertNil(model.config.microphoneEnabled)
-        #endif
         XCTAssertEqual(model.config.assignment(.siri), .standard(.siri))
         XCTAssertEqual(model.config.assignment(.siri, app: "com.example.notes"), rightOption)
         XCTAssertEqual(model.config.assignment(.siri, app: "com.example.muted"), Assignment(.none))
@@ -86,7 +78,6 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(GlideModel(settingsURL: file).config.assignment(.siri), rightOption)
     }
 
-    #if GLIDE_MICROPHONE
     func testOptInIsSpecificToA1513AndDoesNotOverwriteCustomMappings() {
         let initial = GlideModel(settingsURL: file)
         XCTAssertNil(initial.config.microphoneEnabled)
@@ -159,7 +150,6 @@ final class SettingsTests: XCTestCase {
             XCTAssertEqual(RemoteReader.VoiceSelection(enabled: true, trusted: trusted, mode: .testButtons), .normal)
         }
     }
-    #endif
 
     func testSavedMappingsSurviveReopening() {
         let a = GlideModel(settingsURL: file)

@@ -4,20 +4,23 @@ import GlideMicIPC
 import UniformTypeIdentifiers
 
 struct MicrophoneSetup {
-    private static let folder = Bundle.main.bundleURL.deletingLastPathComponent()
-    static let installer = folder.appendingPathComponent("Glide.pkg")
+    static let download = URL(string: "https://github.com/achalaggarwal/Glide/releases/latest")!
     static let tools = URL(string: "https://developer.apple.com/download/all/?q=Additional%20Tools%20for%20Xcode")!
     private let installedRuntime = signedRuntimeAvailable(MicrophoneIPC.directory + "/Apple")
     private let externalRuntime = MicrophoneIPC.toolLocations.contains(where: signedRuntimeAvailable)
     private let helper = FileManager.default.isExecutableFile(atPath: MicrophoneIPC.directory + "/GlideMicHelper")
-    let driverPackage = FileManager.default.fileExists(atPath: MicrophoneSetup.installer.path)
+    let installer = MicrophoneInstaller.bundled
     var installed: Bool { installedRuntime && helper }
     var packetLogger: Bool { installedRuntime || externalRuntime }
     let driver = GlideAudioOutput.available
     let matches = installedBuildMatches()
     let driverInstalled = FileManager.default.fileExists(atPath: MicrophoneIPC.driver)
     var canTest: Bool { installed && matches }
-    var available: Bool { canTest && driver }
+    var step: MicrophoneSetupStep {
+        .init(packetLogger: packetLogger, matchingHelper: canTest, driverInstalled: driverInstalled,
+              input: driver, bundled: installer != nil)
+    }
+    var available: Bool { step == .ready }
     var diagnostic: String {
         if !installed { return packetLogger ? "Install audio helper" : "PacketLogger required" }
         if !matches { return "Reinstall audio helper for this build" }
@@ -55,7 +58,10 @@ struct MicrophoneSetup {
               SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, [], &code) == errSecSuccess, let code,
               SecCodeCopySigningInformation(code, [], &details) == errSecSuccess,
               let hash = (details as? [String: Any])?[kSecCodeInfoUnique as String] as? Data else { return false }
-        return arguments.last == hash.map { String(format: "%02x", $0) }.joined()
+        let pins = Array(arguments.dropFirst())
+        guard arguments.first == MicrophoneIPC.directory + "/GlideMicHelper",
+              MicrophoneIPC.clientRequirement(for: pins) != nil else { return false }
+        return pins.contains(hash.map { String(format: "%02x", $0) }.joined())
     }
 }
 
@@ -89,6 +95,7 @@ struct MicrophonePanel: View {
     @State private var setup = MicrophoneSetup()
     @State private var confirmation: Confirmation?
     @State private var choosingImage = false
+    @State private var openingInstaller = false
 
     private enum Confirmation: String, Identifiable {
         case helper, test, enable
@@ -113,47 +120,54 @@ struct MicrophonePanel: View {
 
     var body: some View {
         VStack(spacing: 14) {
-            card {
-                HStack {
-                    Label(testStatus, systemImage: monitoring ? "waveform" : "mic")
-                        .fontWeight(.medium)
-                        .foregroundStyle(monitoring && microphone.status == .live ? Color.green : .primary)
-                    Spacer(minLength: 4)
-                    if testing {
-                        Button("Stop Test") { model.endMicrophoneTest() }
-                    } else if setup.canTest {
-                        Button("Test…") { confirmation = .test }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(!ready)
-                    } else {
-                        if setup.driverPackage && setup.packetLogger {
-                            Button("Install Glide…") { confirmation = .helper }
+            if setup.canTest {
+                card {
+                    HStack {
+                        Label(testStatus, systemImage: monitoring ? "waveform" : "mic")
+                            .fontWeight(.medium)
+                            .foregroundStyle(monitoring && microphone.status == .live ? Color.green : .primary)
+                        Spacer(minLength: 4)
+                        if testing {
+                            Button("Stop Test") { model.endMicrophoneTest() }
+                        } else {
+                            Button("Test…") { confirmation = .test }
                                 .buttonStyle(.borderedProminent)
-                        } else if setup.packetLogger {
-                            Text("Reinstall Glide.pkg")
+                                .disabled(!ready)
+                        }
+                    }
+                    RemoteWaveform(levels: monitoring ? microphone.levels : []).frame(height: 90)
+                    RemoteLevelMeter(level: monitoring ? microphone.level : 0)
+                }
+            }
+            if setup.step == .getTools || setup.step == .install || setup.step == .repair {
+                card {
+                    HStack {
+                        Label(setup.step == .getTools ? "Set Up Microphone · A1513" : "Siri Remote · A1513", systemImage: "mic").fontWeight(.medium)
+                        Spacer()
+                        if setup.step == .install {
+                            Button("Set Up Microphone…") { confirmation = .helper }
+                                .disabled(openingInstaller)
+                                .buttonStyle(.borderedProminent)
+                        } else if setup.step == .repair {
+                            Link("Download Glide Again", destination: MicrophoneSetup.download)
+                        }
+                    }
+                    if setup.step == .getTools {
+                        Divider()
+                        HStack {
+                            Label("Apple PacketLogger", systemImage: "shippingbox")
+                            Spacer()
+                            Button("Open Disk Image…") { choosingImage = true }
+                        }
+                        HStack {
+                            Link("Download Additional Tools for Xcode ↗", destination: MicrophoneSetup.tools)
+                            Spacer()
+                            Button("Check Again") { refreshSetup() }
                         }
                     }
                 }
-                RemoteWaveform(levels: monitoring ? microphone.levels : [])
-                    .frame(height: setup.driverPackage || setup.driverInstalled ? 90 : 130)
-                RemoteLevelMeter(level: monitoring ? microphone.level : 0)
             }
-
-            if !setup.packetLogger {
-                card {
-                    HStack {
-                        Label("Apple PacketLogger", systemImage: "shippingbox")
-                        Spacer()
-                        Button("Open Disk Image…") { choosingImage = true }
-                    }
-                    HStack {
-                        Link("Download Additional Tools for Xcode ↗", destination: MicrophoneSetup.tools)
-                        Spacer()
-                    }
-                }
-            }
-
-            if setup.canTest || enabled { virtualInput }
+            if setup.available || setup.step == .waitForInput || enabled { virtualInput }
         }
         .padding(.top, 5)
         .fileImporter(isPresented: $choosingImage, allowedContentTypes: [.diskImage]) { result in
@@ -200,11 +214,6 @@ struct MicrophonePanel: View {
                 } else if setup.canTest && setup.driverInstalled {
                     Button("Check Again") { refreshSetup() }
                         .help("The driver is installed. Core Audio hasn’t detected the input yet.")
-                } else if setup.driverPackage {
-                    Button("Reinstall Glide…") { confirmation = .helper }
-                        .disabled(testing)
-                } else {
-                    Text("Reinstall the driver")
                 }
             }
             if setup.available || enabled {
@@ -220,7 +229,7 @@ struct MicrophonePanel: View {
 
     private var virtualInputName: String {
         if setup.available { return "Glide Microphone" }
-        if setup.canTest && setup.driverInstalled { return "Virtual microphone unavailable" }
+        if setup.step == .waitForInput { return "Waiting for Core Audio" }
         return "Virtual microphone"
     }
 
@@ -243,18 +252,33 @@ struct MicrophonePanel: View {
             .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.08)))
     }
 
-    private func openInstaller(_ url: URL) {
-        if !NSWorkspace.shared.open(url) {
-            model.issue = "Couldn’t open \(url.lastPathComponent)."
+    private func openInstaller() {
+        guard !openingInstaller, let installer = setup.installer,
+              let package = try? installer.stage() else {
+            model.issue = "Couldn’t verify the microphone installer. Download Glide again."
+            return
+        }
+        openingInstaller = true
+        let app = URL(fileURLWithPath: "/System/Library/CoreServices/Installer.app")
+        NSWorkspace.shared.open([package], withApplicationAt: app, configuration: .init()) { opened, error in
+            DispatchQueue.main.async {
+                if opened != nil && error == nil {
+                    NSApp.terminate(nil)
+                } else {
+                    try? FileManager.default.removeItem(at: package.deletingLastPathComponent())
+                    openingInstaller = false
+                    model.issue = "Couldn’t open macOS Installer."
+                }
+            }
         }
     }
 
     private func alert(_ confirmation: Confirmation) -> Alert {
         switch confirmation {
         case .helper:
-            return Alert(title: Text("Install Glide with microphone support?"),
-                         message: Text("Glide.pkg installs Glide, its audio helper and a virtual microphone. It reuses your local PacketLogger tools. Administrator approval is required. Microphone access starts off."),
-                         primaryButton: .default(Text("Open Installer")) { openInstaller(MicrophoneSetup.installer) },
+            return Alert(title: Text("Set up Glide Microphone?"),
+                         message: Text("Glide will quit. Approve the installer to update Glide in Applications and add its audio helper and virtual microphone. Leave Apple’s disk image mounted until setup finishes. Then reopen Glide from Applications."),
+                         primaryButton: .default(Text("Quit & Install"), action: openInstaller),
                          secondaryButton: .cancel())
         case .test:
             let message = "Each Siri hold runs system-wide Bluetooth diagnostics for up to a minute. Other devices’ traffic may be visible and Bluetooth connections may drop. Audio stays in memory. Your Siri shortcut and virtual input pause during the test."

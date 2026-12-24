@@ -1,7 +1,5 @@
 import AppKit
-#if GLIDE_MICROPHONE
 import Combine
-#endif
 import SwiftUI
 import GlideCore
 
@@ -10,12 +8,20 @@ enum GlideApp {
     static let title = "Glide"
 
     static func main() {
+        // The archive check must exit before starting the app or reading any devices.
+        if CommandLine.arguments.contains("--verify-setup") {
+            guard SectionTab.allCases.contains(.microphone), Configuration().microphoneEnabled != true,
+                  let installer = MicrophoneInstaller.bundled, let package = try? installer.stage() else {
+                exit(EXIT_FAILURE)
+            }
+            try? FileManager.default.removeItem(at: package.deletingLastPathComponent())
+            print("Verified Glide microphone setup")
+            return
+        }
         if CommandLine.arguments.contains("--diagnose") {
             print("Accessibility:", AXIsProcessTrusted() ? "allowed" : "not allowed")
             print("MultitouchSupport:", TouchReader().available ? "loaded" : "unavailable")
-            #if GLIDE_MICROPHONE
             print("\(RemoteMode.voiceModel.modelNumber) audio:", MicrophoneSetup().diagnostic)
-            #endif
             let devices = RemoteReader.connectedRemotes()
             if devices.isEmpty { print("Siri Remote: not connected") }
             for device in devices {
@@ -42,9 +48,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var window: NSWindow!
     private var item: NSStatusItem!
     private var timer: Timer?
-    #if GLIDE_MICROPHONE
     private var microphoneIndicator: AnyCancellable?
-    #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let center = NSWorkspace.shared.notificationCenter
@@ -95,7 +99,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         item.button?.image = NSImage(systemSymbolName: "appletvremote.gen1", accessibilityDescription: GlideApp.title)
             ?? NSImage(systemSymbolName: "rectangle.portrait", accessibilityDescription: "Glide")
         item.button?.toolTip = GlideApp.title
-        #if GLIDE_MICROPHONE
         // Keep microphone activity visible even when Settings is closed.
         let remote = item.button?.image
         let microphone = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "Remote microphone active")
@@ -106,7 +109,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
                 self?.item.button?.image = active ? microphone : remote
                 self?.item.button?.toolTip = active ? "Remote microphone active" : GlideApp.title
             }
-        #endif
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu

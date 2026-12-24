@@ -20,12 +20,12 @@ extension RemoteSpeech.Stats {
 @main
 private final class Helper: NSObject, NSXPCListenerDelegate {
     static func main() {
-        guard geteuid() == 0, CommandLine.arguments.count == 2 else { return }
-        let hash = CommandLine.arguments[1]
-        if hash == MeterWindow.argument { MeterWindow.runChild() }
-        guard hash.utf8.count == 40, hash.allSatisfy(\.isHexDigit) else { return }
+        guard geteuid() == 0 else { return }
+        let arguments = Array(CommandLine.arguments.dropFirst())
+        if arguments == [MeterWindow.argument] { MeterWindow.runChild() }
+        guard let requirement = MicrophoneIPC.clientRequirement(for: arguments) else { return }
         let listener = NSXPCListener(machServiceName: MicrophoneIPC.service)
-        listener.setConnectionCodeSigningRequirement("cdhash H\"\(hash)\"")
+        listener.setConnectionCodeSigningRequirement(requirement)
         let delegate = Helper()
         listener.delegate = delegate
         listener.resume()

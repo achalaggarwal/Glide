@@ -1,53 +1,76 @@
 #!/bin/bash
+# Build only. Never install the helper, register a driver or start a live test.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+umask 022
 
-# Keep the default build independent of CSpeex, the helper and the driver.
-if [[ "${1:-}" == --microphone ]]; then
+# The previous flags remain aliases for the same app and test suite.
+case "${1:-}" in --microphone|--universal) shift ;; esac
+if [[ "${1:-}" == --test ]]; then
     shift
-    exec Scripts/build-audio.sh "$@"
+    exec swift test "$@"
 fi
+[[ $# == 0 ]] || { echo "Usage: Scripts/build.sh [--test [swift test options]]" >&2; exit 2; }
 
-# Read overrides as data. Never source shell commands from the checkout.
 identity="${GLIDE_SIGN_IDENTITY:-}"
 if [[ -z "$identity" && -f .glide-sign-identity ]]; then
     identity="$(<.glide-sign-identity)"
 fi
+export GLIDE_SIGN_IDENTITY="${identity:--}"
 
-case "$*" in
-    "") set -- ;;
-    --universal) set -- --arch arm64 --arch x86_64 ;;
-    *) echo "Usage: Scripts/build.sh [--universal | --microphone [--test]]" >&2; exit 2 ;;
-esac
-swift build -c release "$@" --product Glide
-bin="$(swift build -c release "$@" --show-bin-path)"
-stage="$(mktemp -d "$PWD/.build/GlideApp.XXXXXXXX")"
+# Speex embeds __FILE__ in its diagnostics. Map only dependency sources so
+# stripping debug information also leaves no local paths in either slice.
+args=(-c release --arch arm64 --arch x86_64
+      -Xcc "-ffile-prefix-map=$PWD/.build/checkouts=Dependencies")
+swift build "${args[@]}"
+bin="$(swift build "${args[@]}" --show-bin-path)"
+for arch in arm64 x86_64; do
+    lipo -verify_arch "$arch" "$bin/Glide"
+    lipo -verify_arch "$arch" "$bin/GlideMicHelper"
+done
+stage="$(mktemp -d "$PWD/.build/stage.XXXXXXXX")"
 trap '/bin/rm -rf "$stage"' EXIT
-app="$stage/Glide.app"
+output="$stage/Glide"
+app="$output/Glide.app"
 icons="$stage/AppIcon.iconset"
 mkdir -p "$icons" "$app/Contents/MacOS" "$app/Contents/Resources" dist
 swift Scripts/Icon.swift "$icons"
 iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
-cp Resources/Info.plist "$app/Contents/Info.plist"
+info="$app/Contents/Info.plist"
+cp Resources/Info.plist "$info"
 if [[ -f .glide-bundle-id ]]; then
     bundle_id="$(<.glide-bundle-id)"
     [[ "$bundle_id" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "Invalid .glide-bundle-id" >&2; exit 1; }
-    plutil -replace CFBundleIdentifier -string "$bundle_id" "$app/Contents/Info.plist"
+    plutil -replace CFBundleIdentifier -string "$bundle_id" "$info"
 fi
-plutil -lint "$app/Contents/Info.plist"
-cp LICENSE "$app/Contents/Resources/"
+plutil -lint "$info"
+install -m 644 LICENSE Resources/Speex-LICENSE.txt "$app/Contents/Resources/"
 install -m 755 "$bin/Glide" "$app/Contents/MacOS/Glide"
-# Swift's object map embeds absolute build paths, including the home directory.
 /usr/bin/strip -S "$app/Contents/MacOS/Glide"
-codesign --force --options runtime --sign "${identity:--}" "$app"
-codesign --verify --strict "$app"
+codesign --force --options runtime --timestamp=none --sign "$GLIDE_SIGN_IDENTITY" "$app"
+codesign --verify --strict --all-architectures "$app"
+Scripts/build-microphone.sh "$output" "$bin"
 
-# Install only the freshly verified bundle. Do not sign leftover resources
-# in an existing app, or overwrite unrelated content in dist.
+# Seal the installer inside the distributable app. The installer contains
+# this same client before embedding, so it can pin both final client slices
+# without a circular dependency on the package's own bytes.
+installer="$app/Contents/Resources/Glide.pkg"
+mv "$output/Glide.pkg" "$installer"
+digest="$(shasum -a 256 "$installer" | awk '{print $1}')"
+plutil -insert GlideInstallerSHA256 -string "$digest" "$info"
+codesign --force --options runtime --timestamp=none --sign "$GLIDE_SIGN_IDENTITY" "$app"
+codesign --verify --strict --all-architectures "$app"
+"$app/Contents/MacOS/Glide" --verify-setup
+
 destination="$PWD/dist/Glide.app"
 if [[ -e "$destination" || -L "$destination" ]]; then
-    if [[ -L "$destination" || ! -f "$destination/Contents/MacOS/Glide" ]]; then
+    executable="$destination/Contents/MacOS/Glide"
+    if [[ -L "$destination" || ! -f "$executable" ]]; then
         echo "Unexpected file at $destination" >&2
+        exit 1
+    fi
+    if /usr/sbin/lsof -t "$executable" >/dev/null; then
+        echo "Quit the running Glide in $destination before replacing it." >&2
         exit 1
     fi
     mv "$destination" "$stage/previous.app"
