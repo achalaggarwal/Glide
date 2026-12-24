@@ -20,7 +20,10 @@ plutil -lint "$info"
 xcrun clang "${flags[@]}" -arch arm64 -arch x86_64 -O2 -fvisibility=hidden -bundle -framework CoreAudio \
     "$source_dir/Driver.c" "$source_dir/Properties.c" -o "$executable"
 /usr/bin/strip -S "$executable"
-for arch in arm64 x86_64; do lipo -verify_arch "$arch" "$executable"; done
+architectures="$(lipo -archs "$executable")"
+for arch in arm64 x86_64; do
+    [[ " $architectures " == *" $arch "* ]] || { echo "Missing $arch in $executable" >&2; exit 1; }
+done
 codesign --force --sign "${GLIDE_SIGN_IDENTITY:--}" "$bundle"
 codesign --verify --strict --all-architectures "$bundle"
 
