@@ -105,11 +105,13 @@ build_package() {
     cmp "$payload$tools/GlideMicHelper" "$root$tools/GlideMicHelper"
     local checker="$stage/$identifier/Scripts/InstallPacketLogger"
     cmp "$checker" "$scripts/InstallPacketLogger"
-    for arch in arm64 x86_64; do
-        lipo -verify_arch "$arch" "$payload/Applications/Glide.app/Contents/MacOS/Glide"
-        lipo -verify_arch "$arch" "$payload$tools/GlideMicHelper"
-        lipo -verify_arch "$arch" "$payload/$driver/Contents/MacOS/GlideMicrophone"
-        lipo -verify_arch "$arch" "$checker"
+    for file in "$payload/Applications/Glide.app/Contents/MacOS/Glide" "$payload$tools/GlideMicHelper" \
+                "$payload/$driver/Contents/MacOS/GlideMicrophone" "$checker"; do
+        local architectures
+        architectures="$(lipo -archs "$file")"
+        for arch in arm64 x86_64; do
+            [[ " $architectures " == *" $arch "* ]] || { echo "Missing $arch in $file" >&2; exit 1; }
+        done
     done
     codesign --verify --strict --all-architectures "$payload$tools/GlideMicHelper"
     codesign --verify --strict --all-architectures -R="$client_rule" "$payload/Applications/Glide.app"

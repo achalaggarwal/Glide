@@ -24,9 +24,12 @@ args=(-c release --arch arm64 --arch x86_64
       -Xcc "-ffile-prefix-map=$PWD/.build/checkouts=Dependencies")
 swift build "${args[@]}"
 bin="$(swift build "${args[@]}" --show-bin-path)"
-for arch in arm64 x86_64; do
-    lipo -verify_arch "$arch" "$bin/Glide"
-    lipo -verify_arch "$arch" "$bin/GlideMicHelper"
+# Apple and LLVM lipo parse -verify_arch arguments differently.
+for file in "$bin/Glide" "$bin/GlideMicHelper"; do
+    architectures="$(lipo -archs "$file")"
+    for arch in arm64 x86_64; do
+        [[ " $architectures " == *" $arch "* ]] || { echo "Missing $arch in $file" >&2; exit 1; }
+    done
 done
 stage="$(mktemp -d "$PWD/.build/stage.XXXXXXXX")"
 trap '/bin/rm -rf "$stage"' EXIT
