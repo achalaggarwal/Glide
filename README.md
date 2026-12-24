@@ -2,13 +2,13 @@
 
 Use your Siri Remote as a mouse and shortcut controller for your Mac. Glide lives in the menu bar. You can map each button globally or per app, assign different actions to a press and a hold, and use the touch surface for pointing, scrolling or swiping.
 
-**Glide 0.4.0, build 9** includes [microphone setup](#original-siri-remote-microphone) for the original Siri Remote (A1513). If you installed the earlier 0.4.0 download and have no Microphone tab, quit Glide and replace it with this download.
+**Glide 0.4.0, build 10** offers [microphone setup](#original-siri-remote-microphone) on first launch for the original Siri Remote (A1513). If an earlier build says **Waiting for Core Audio**, quit Glide, replace it with this download and update the helper when prompted.
 
 ## Download for macOS
 
 1. Download [Glide-0.4.0-macOS.zip](https://github.com/achalaggarwal/Glide/releases/download/v0.4.0/Glide-0.4.0-macOS.zip). The same download works on Apple silicon and Intel Macs running macOS 14 or later.
 2. Unzip it, move **Glide.app** to **Applications**, then open it.
-3. Choose **Pair…** in Glide and follow the [connection steps](#connect-a-remote).
+3. Choose **Use Controls Only** or set up the [A1513 microphone](#original-siri-remote-microphone). Choose **Pair…** in Glide and follow the [connection steps](#connect-a-remote).
 
 This build is ad hoc signed and has not been notarized by Apple. macOS may block it on first launch. Review [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445) and only open software you trust. To check the download, compare its SHA-256 checksum with the matching `.sha256` file on the release page.
 
@@ -35,9 +35,10 @@ The black **A1513** has a glass touch surface and no white ring around Menu. Hol
 
 **Experimental and off by default.** A hold uses system-wide Bluetooth diagnostics. Other Bluetooth traffic may be visible and devices may disconnect. Live audio and diagnostics cleanup with the revised helper remain unverified.
 
-1. Open **Microphone** in Glide. If prompted, download Apple’s [Additional Tools for Xcode](https://developer.apple.com/download/all/?q=Additional%20Tools%20for%20Xcode) and open the disk image. Keep it mounted through setup. Glide needs PacketLogger from this image. No logging profile is required.
-2. Click **Set Up Microphone… → Quit & Install**. Approve the audio helper and virtual microphone with a Mac administrator account. Reopen Glide from Applications.
-3. Connect the A1513. Enable **Microphone → Unmute while holding Siri** and select **Glide Microphone** in the receiving app.
+1. Start on first launch or open **Microphone** later. If prompted, download Apple’s [Additional Tools for Xcode](https://developer.apple.com/download/all/?q=Additional%20Tools%20for%20Xcode) and open the disk image. Keep it mounted through setup. Glide needs PacketLogger from this image. No logging profile is required.
+2. Click **Quit & Install…**. Approve the audio helper and virtual microphone with a Mac administrator account. Reopen Glide from Applications.
+3. If the input is missing, Glide offers **Restart Audio**. It briefly interrupts calls, recordings and playback. Choose **Later** to wait for your next normal Mac restart.
+4. Connect the A1513. Enable **Microphone → Unmute while holding Siri** and select **Glide Microphone** in the receiving app.
 
 See [setup, privacy and removal](Microphone/README.md) for details.
 

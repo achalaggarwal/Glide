@@ -11,6 +11,7 @@ enum GlideApp {
         // The archive check must exit before starting the app or reading any devices.
         if CommandLine.arguments.contains("--verify-setup") {
             guard SectionTab.allCases.contains(.microphone), Configuration().microphoneEnabled != true,
+                  MicrophoneLaunch.offer.section == .microphone, MicrophoneLaunch.resume.section == .microphone,
                   let installer = MicrophoneInstaller.bundled, let package = try? installer.stage() else {
                 exit(EXIT_FAILURE)
             }
@@ -58,7 +59,8 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         center.addObserver(self, selector: #selector(suspend), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(resume), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
         installMenus()
-        let view = NSHostingView(rootView: SettingsView(model: model))
+        let launch = MicrophoneLaunch.consume(bundled: MicrophoneInstaller.bundled != nil)
+        let view = NSHostingView(rootView: SettingsView(model: model, launch: launch))
         // Both panes already include the title bar area.
         view.safeAreaRegions = []
         view.sizingOptions = []

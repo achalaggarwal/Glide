@@ -92,13 +92,18 @@ struct MicrophonePanel: View {
     @ObservedObject var model: GlideModel
     @ObservedObject var microphone: SiriMicrophone
     let color: Color
+    let launch: MicrophoneLaunch
+    let showControls: () -> Void
     @State private var setup = MicrophoneSetup()
     @State private var confirmation: Confirmation?
     @State private var choosingImage = false
     @State private var openingInstaller = false
+    @State private var restart: AudioRestart.State = .idle
+    @State private var offeredRestart = false
+    @State private var audioGeneration = 0
 
     private enum Confirmation: String, Identifiable {
-        case helper, test, enable
+        case restart, test, enable
         var id: String { rawValue }
     }
 
@@ -132,7 +137,7 @@ struct MicrophonePanel: View {
                         } else {
                             Button("Test…") { confirmation = .test }
                                 .buttonStyle(.borderedProminent)
-                                .disabled(!ready)
+                                .disabled(!ready || restart.busy)
                         }
                     }
                     RemoteWaveform(levels: monitoring ? microphone.levels : []).frame(height: 90)
@@ -142,18 +147,11 @@ struct MicrophonePanel: View {
             if setup.step == .getTools || setup.step == .install || setup.step == .repair {
                 card {
                     HStack {
-                        Label(setup.step == .getTools ? "Set Up Microphone · A1513" : "Siri Remote · A1513", systemImage: "mic").fontWeight(.medium)
+                        Label("Set Up Microphone · A1513", systemImage: "mic").fontWeight(.medium)
                         Spacer()
-                        if setup.step == .install {
-                            Button("Set Up Microphone…") { confirmation = .helper }
-                                .disabled(openingInstaller)
-                                .buttonStyle(.borderedProminent)
-                        } else if setup.step == .repair {
-                            Link("Download Glide Again", destination: MicrophoneSetup.download)
-                        }
                     }
+                    Divider()
                     if setup.step == .getTools {
-                        Divider()
                         HStack {
                             Label("Apple PacketLogger", systemImage: "shippingbox")
                             Spacer()
@@ -164,10 +162,30 @@ struct MicrophonePanel: View {
                             Spacer()
                             Button("Check Again") { refreshSetup() }
                         }
+                    } else if setup.step == .install {
+                        HStack {
+                            Label("Audio helper and virtual microphone", systemImage: "shippingbox")
+                            Spacer()
+                        }
+                        HStack {
+                            Spacer()
+                            Button("Quit & Install…", action: openInstaller)
+                                .disabled(openingInstaller)
+                                .buttonStyle(.borderedProminent)
+                        }
+                    } else {
+                        Link("Download Glide Again", destination: MicrophoneSetup.download)
                     }
                 }
             }
             if setup.available || setup.step == .waitForInput || enabled { virtualInput }
+            if launch != .controls {
+                HStack {
+                    Spacer()
+                    Button(setup.available ? "Done" : "Use Controls Only", action: showControls)
+                        .disabled(openingInstaller || restart.busy)
+                }
+            }
         }
         .padding(.top, 5)
         .fileImporter(isPresented: $choosingImage, allowedContentTypes: [.diskImage]) { result in
@@ -178,7 +196,20 @@ struct MicrophonePanel: View {
             }
         }
         .onDisappear { model.endMicrophoneTest() }
-        .task {
+        .task(id: setup.step) {
+            // Give Core Audio a chance to publish the new device before
+            // offering the interruption. Never run a restart on appearance.
+            guard launch == .resume, setup.step == .waitForInput, !offeredRestart else { return }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            guard !Task.isCancelled, model.windowVisible, NSApp.isActive, !offeredRestart,
+                  confirmation == nil, !restart.busy else { return }
+            refreshSetup()
+            if canRestart {
+                offeredRestart = true
+                confirmation = .restart
+            }
+        }
+        .task(id: audioGeneration) {
             for await _ in GlideAudioOutput.deviceChanges() {
                 if setup.driver != GlideAudioOutput.available { refreshSetup() }
             }
@@ -200,6 +231,10 @@ struct MicrophonePanel: View {
     private func refreshSetup() {
         setup = MicrophoneSetup()
         if !setup.canTest { model.endMicrophoneTest() }
+        if setup.available {
+            restart = .idle
+            if confirmation == .restart { confirmation = nil }
+        }
     }
 
     private var virtualInput: some View {
@@ -211,9 +246,19 @@ struct MicrophonePanel: View {
                 Spacer()
                 if setup.available {
                     Text(virtualStatus).foregroundStyle(.secondary)
-                } else if setup.canTest && setup.driverInstalled {
-                    Button("Check Again") { refreshSetup() }
-                        .help("The driver is installed. Core Audio hasn’t detected the input yet.")
+                } else if setup.step == .waitForInput {
+                    if restart.busy {
+                        ProgressView().controlSize(.small)
+                    } else if restart == .unavailable {
+                        Button("Check Again") { refreshSetup() }
+                    } else {
+                        Button("Restart Audio…") {
+                            offeredRestart = true
+                            confirmation = .restart
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!canRestart)
+                    }
                 }
             }
             if setup.available || enabled {
@@ -229,7 +274,14 @@ struct MicrophonePanel: View {
 
     private var virtualInputName: String {
         if setup.available { return "Glide Microphone" }
-        if setup.step == .waitForInput { return "Waiting for Core Audio" }
+        if setup.step == .waitForInput {
+            switch restart {
+            case .idle: return "Activate Glide Microphone"
+            case .requesting: return "Restarting Mac audio…"
+            case .checking: return "Checking Glide Microphone…"
+            case .unavailable: return "Check after your next Mac restart"
+            }
+        }
         return "Virtual microphone"
     }
 
@@ -252,8 +304,31 @@ struct MicrophonePanel: View {
             .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.08)))
     }
 
+    private var canRestart: Bool {
+        AudioRestart.allowed(step: setup.step, busy: restart.busy || restart == .unavailable,
+                             testing: testing, active: microphone.requested || microphone.status == .live
+                                || microphone.status == .starting)
+    }
+
+    private func restartIfNeeded() {
+        refreshSetup()
+        guard canRestart, model.windowVisible else { return }
+        restart = .requesting
+        Task { @MainActor in
+            if !GlideAudioOutput.available {
+                _ = await AudioRestart().request()
+            }
+            restart = .checking
+            audioGeneration += 1
+            _ = await AudioRestart.waitForInput { GlideAudioOutput.available }
+            refreshSetup()
+            if setup.step == .waitForInput { restart = .unavailable }
+        }
+    }
+
     private func openInstaller() {
-        guard !openingInstaller, let installer = setup.installer,
+        refreshSetup()
+        guard setup.step == .install, !openingInstaller, let installer = setup.installer,
               let package = try? installer.stage() else {
             model.issue = "Couldn’t verify the microphone installer. Download Glide again."
             return
@@ -263,6 +338,7 @@ struct MicrophonePanel: View {
         NSWorkspace.shared.open([package], withApplicationAt: app, configuration: .init()) { opened, error in
             DispatchQueue.main.async {
                 if opened != nil && error == nil {
+                    MicrophoneLaunch.installerOpened()
                     NSApp.terminate(nil)
                 } else {
                     try? FileManager.default.removeItem(at: package.deletingLastPathComponent())
@@ -275,11 +351,11 @@ struct MicrophonePanel: View {
 
     private func alert(_ confirmation: Confirmation) -> Alert {
         switch confirmation {
-        case .helper:
-            return Alert(title: Text("Set up Glide Microphone?"),
-                         message: Text("Glide will quit. Approve the installer to update Glide in Applications and add its audio helper and virtual microphone. Leave Apple’s disk image mounted until setup finishes. Then reopen Glide from Applications."),
-                         primaryButton: .default(Text("Quit & Install"), action: openInstaller),
-                         secondaryButton: .cancel())
+        case .restart:
+            return Alert(title: Text("Restart Mac audio?"),
+                         message: Text("Glide Microphone is installed. Restarting audio briefly interrupts calls, playback and recordings in all apps. You can also wait until your next Mac restart."),
+                         primaryButton: .destructive(Text("Restart Audio"), action: restartIfNeeded),
+                         secondaryButton: .cancel(Text("Later")))
         case .test:
             let message = "Each Siri hold runs system-wide Bluetooth diagnostics for up to a minute. Other devices’ traffic may be visible and Bluetooth connections may drop. Audio stays in memory. Your Siri shortcut and virtual input pause during the test."
             return Alert(title: Text("Test the remote microphone?"),

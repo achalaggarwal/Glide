@@ -1,6 +1,6 @@
 # A1513 microphone preview
 
-Open **Microphone** in the standard Glide app. Audio works with the original black Siri Remote, model A1513. Look for the glass touch surface and a Menu button without a white ring. If the tab is missing, quit Glide and replace the earlier 0.4.0 app with [build 9](https://github.com/achalaggarwal/Glide/releases/download/v0.4.0/Glide-0.4.0-macOS.zip).
+Glide offers microphone setup on first launch for the original black Siri Remote (A1513), the model without a white ring around Menu. Choose **Use Controls Only** to skip it and return through **Microphone** at any time. If you have the old **Waiting for Core Audio** screen, quit Glide, replace it with [build 10](https://github.com/achalaggarwal/Glide/releases/download/v0.4.0/Glide-0.4.0-macOS.zip) and update the helper.
 
 ## Before you test
 
@@ -11,10 +11,11 @@ This version removes the service signal. The helper synchronizes and checks a te
 ## Installation and controls
 
 1. If Glide asks for Apple PacketLogger, download [Additional Tools for Xcode](https://developer.apple.com/download/all/?q=Additional%20Tools%20for%20Xcode) from Apple and open the disk image. Keep it mounted through installation. You can also put PacketLogger.app in Applications. Glide includes no Apple software and requires no configuration profile.
-2. In **Microphone**, choose **Set Up Microphone… → Quit & Install**. Glide opens the bundled package in macOS Installer and quits. Administrator approval installs the matching Glide app in Applications, an on-demand helper, a virtual audio driver and a private copy of the verified PacketLogger runtime from your Mac. The package is unsigned and the app is ad hoc signed. Neither is notarized. Only install software you trust.
-3. Reopen **Glide** from Applications. Choose **Pair… → Find Remote** if needed. Hold **Menu + Volume Up** near the Mac for five seconds and choose **Connect**. Accept the macOS pairing request for your remote.
-4. Select **Glide Microphone** in the receiving app. Glide leaves the default input and output unchanged. If the input is missing, use **Check Again** after your next normal startup.
-5. Enable **Microphone → Unmute while holding Siri**. You can also use **Buttons → Siri → Unmute Glide Microphone while held**, save and confirm. Your existing shortcuts stay assigned. macOS may ask you to grant Accessibility again for keyboard and pointer control.
+2. Choose **Quit & Install…**. Glide opens the bundled package in macOS Installer and quits. Administrator approval installs the matching Glide app in Applications, an on-demand helper, a virtual audio driver and a private copy of the verified PacketLogger runtime from your Mac. The package is unsigned and the app is ad hoc signed. Neither is notarized. Only install software you trust.
+3. Reopen **Glide** from Applications. It returns to setup and checks for the virtual input. If prompted, finish calls and recordings before choosing **Restart Audio**. Playback, calls and recordings across the Mac will briefly stop. Glide checks for the input again automatically. Choose **Later** to defer, then return to **Microphone → Restart Audio…** or wait for a normal Mac restart.
+4. Choose **Pair… → Find Remote** if needed. Hold **Menu + Volume Up** near the Mac for five seconds and choose **Connect**. Accept the macOS pairing request for your remote.
+5. Select **Glide Microphone** in the receiving app. Glide leaves the default input and output unchanged. If the input is missing, use **Check Again** after your next normal startup.
+6. Enable **Microphone → Unmute while holding Siri**. You can also use **Buttons → Siri → Unmute Glide Microphone while held**, save and confirm. Your existing shortcuts stay assigned. macOS may ask you to grant Accessibility again for keyboard and pointer control.
 
 Holding Siri unmutes the virtual input immediately, independently of the shortcut’s hold delay. Release sends silence. **Microphone → Test…** runs a local meter instead of sending the shortcut and audio to other apps. **Stop Test** returns to normal controls.
 
@@ -22,7 +23,7 @@ Holding Siri unmutes the virtual input immediately, independently of the shortcu
 
 The on-demand helper accepts the exact app build packaged with it. Each confirmed meter hold or enabled Siri hold requests system-wide live Bluetooth diagnostics for up to one minute. Other Bluetooth traffic may be visible to PacketLogger. The helper refuses existing diagnostics, filters for A1513 speech and requests cleanup on release, disconnect or timeout. Glide keeps audio in memory and does not save packet traces. Other apps using the virtual input can hear and record audio while it is unmuted.
 
-If Glide reports a diagnostics cleanup failure, stop testing. Check the Bluetooth diagnostic preferences before continuing. The app never sends a signal to the Bluetooth service or restarts Core Audio.
+If Glide reports a diagnostics cleanup failure, stop testing. Check the Bluetooth diagnostic preferences before continuing. Glide never signals the Bluetooth service. Only confirming **Restart Audio** requests a Core Audio restart. The helper permits one attempt per helper process and refuses it during active capture or Bluetooth diagnostics. The installer and ordinary launches never restart audio automatically.
 
 ## Repair or update
 

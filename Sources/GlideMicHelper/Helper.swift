@@ -54,6 +54,7 @@ private final class Helper: NSObject, NSXPCListenerDelegate {
 private final class CaptureSession: NSObject, MicrophoneRequest {
     private static let queue = DispatchQueue(label: "Glide.Mic", qos: .userInitiated, autoreleaseFrequency: .workItem)
     private static weak var active: CaptureSession?
+    private static var audioRestart = AudioRestart.system
     private let connection: NSXPCConnection
     private var receiver: MicrophoneEvents? {
         connection.remoteObjectProxy as? MicrophoneEvents
@@ -70,12 +71,27 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
 
     init(_ connection: NSXPCConnection) { self.connection = connection }
 
+    func restartAudio(reply: @escaping (Bool) -> Void) {
+        // Serialize with capture and its cleanup. Never queue a restart behind
+        // a stalled operation and deliver it long after the user confirmed.
+        let deadline = DispatchTime.now() + 3
+        Self.queue.async {
+            guard !self.started, !self.finished else { reply(false); return }
+            self.started = true
+            let result = Self.audioRestart.request(captureActive: Self.active != nil) {
+                DispatchTime.now() < deadline && Helper.currentUser(self.connection.effectiveUserIdentifier)
+            }
+            reply(result)
+            self.stop(notifying: true)
+        }
+    }
+
     func begin() { Self.queue.async { self.start(meter: false) } }
     func beginMeterTest() { Self.queue.async { self.start(meter: true) } }
     func end() { Self.queue.async { self.stop() } }
     func renew() {
         Self.queue.async {
-            guard !self.finished else { return }
+            guard self.started, !self.finished else { self.stop(); return }
             guard Helper.currentUser(self.connection.effectiveUserIdentifier) else { self.stop(); return }
             if self.parser.stats.frames == 0 {
                 self.receiver?.pending(self.parser.stats.waitingForAudio)

@@ -12,7 +12,15 @@ enum SectionTab: String, CaseIterable {
 
 struct SettingsView: View {
     @ObservedObject var model: GlideModel
-    @State private var section = SectionTab.initial
+    @State private var section: SectionTab
+    @State private var launch: MicrophoneLaunch
+
+    init(model: GlideModel, launch: MicrophoneLaunch = .controls) {
+        self.model = model
+        _section = State(initialValue: launch.section)
+        _launch = State(initialValue: launch)
+    }
+
     @State private var app = ""
     @State private var editor: Control?
     @State private var hover: Control?
@@ -64,7 +72,10 @@ struct SettingsView: View {
                         mappings(Control.touchSurfaceButtons)
                     }
                 case .pad: trackpad
-                case .microphone: MicrophonePanel(model: model, microphone: model.microphone, color: color)
+                case .microphone:
+                    MicrophonePanel(model: model, microphone: model.microphone, color: color, launch: launch) {
+                        section = .buttons
+                    }
                 case .test: TestPanel(model: model, activity: model.activity)
                 }
                 Spacer(minLength: 0)
@@ -79,6 +90,7 @@ struct SettingsView: View {
         .ignoresSafeArea()
         .onChange(of: section) { _, selection in
             hover = nil
+            if selection != .microphone { launch = .controls }
             if (selection == .test) != model.testing { model.testing = selection == .test }
         }
         .onChange(of: model.testing) { _, testing in

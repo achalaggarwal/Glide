@@ -50,7 +50,7 @@ On clickpad models (2nd generation or later), check each ring direction and the 
 
 ## A1513 microphone
 
-The [microphone preview](Microphone/README.md) is part of the main Swift package. Run `swift test` for offline checks. Keep Bluetooth service signals, radio resets and real device holds out of automated tests. Never submit device identifiers, live traces, audio or Apple tools.
+The [microphone preview](Microphone/README.md) is part of the main Swift package. Run `swift test` for offline checks. Keep Bluetooth service signals, radio resets, audio service restarts and real device holds out of automated tests. Exercise the restart request only with a mock executor. Check that the first launch and installer return open Microphone, ordinary launches open Buttons and setup never changes the user’s microphone opt-in. Never submit device identifiers, live traces, audio or Apple tools.
 
 ## Prepare a release
 
