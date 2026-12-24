@@ -16,7 +16,7 @@ final class RemoteSpeechTests: XCTestCase {
 
     private func line(_ data: [UInt8], handle: UInt8 = 1, type: UInt8 = 0x20,
                       direction: String = "RECV", aclLength: UInt8? = nil, padding: String = "") -> Data {
-        let bytes = [handle, type, aclLength ?? UInt8(data.count), 0] + data
+        let bytes: [UInt8] = [handle, type, aclLength ?? UInt8(data.count), 0] + data
         let hex = bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
         return Data("12:10:00.000  Apple TV Remote  0x01  \(direction)  \(hex)\(padding)\r\n".utf8)
     }
