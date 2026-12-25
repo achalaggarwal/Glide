@@ -32,7 +32,8 @@ struct MeterDiagnostics {
     let read: () -> [String: Any]?
     let write: ([String: Bool]?) -> Bool
 
-    func run(pin: (() throws -> BluetoothReload?)? = nil, whileHeld: () -> Result) -> Result {
+    func run(pin: (() throws -> BluetoothReload?)? = nil, mayActivate: () -> Bool = { true },
+             whileHeld: () -> Result) -> Result {
         guard let initial = read() else { return .unavailable }
         guard initial.isEmpty else { return .busy }
         let target: BluetoothReload?
@@ -50,11 +51,14 @@ struct MeterDiagnostics {
             guard current.isEmpty else { return .busy }
         }
 
+        // The client can release or disconnect while the service is verified.
+        guard mayActivate() else { return .unavailable }
         // Even a failed synchronization may have written the preference.
         let applied = write(Self.live)
+        let readback = read()
         var result = Result.unavailable
         var refreshOnExit = false
-        if applied, let state = read(), state.count == 1, ownsSetting(in: state) {
+        if applied, let state = readback, state.count == 1, ownsSetting(in: state), mayActivate() {
             if let target {
                 refreshOnExit = target.reload()
                 result = refreshOnExit ? whileHeld() : .reloadUnavailable
@@ -64,6 +68,9 @@ struct MeterDiagnostics {
         }
         guard let state = read() else { return .cleanupFailed }
         if state[Self.key] != nil {
+            // If our value was already absent or replaced on readback, a
+            // matching key that appears later may belong to another writer.
+            if let readback, !ownsSetting(in: readback) { return .cleanupFailed }
             guard ownsSetting(in: state), write(nil) else { return .cleanupFailed }
         }
         guard let final = read(), final[Self.key] == nil else { return .cleanupFailed }
@@ -106,9 +113,11 @@ final class MeterWindow {
     static let argument = "--meter-window"
     static let reloadArgument = "--meter-window-reload"
     private let task = Process()
-    private let lifetime = Pipe()
+    private let lifetime: Pipe
     private let status = Pipe()
     private var running = false
+
+    init(lifetime: Pipe) { self.lifetime = lifetime }
 
     func start(reloadBluetooth: Bool, onEnd: @escaping (String) -> Void) -> String? {
         task.executableURL = URL(fileURLWithPath: MicrophoneIPC.directory + "/GlideMicHelper")
@@ -156,12 +165,18 @@ final class MeterWindow {
     static func runChild(reloadBluetooth: Bool) -> Never {
         // A fixed, root-only child of this helper. Do not run interactively.
         var info = stat()
+        // If the parent dies while we announce readiness, write must return
+        // an error so the child can still remove the temporary preference.
         guard getppid() > 1, fstat(STDIN_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO,
-              fstat(STDOUT_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO else { exit(1) }
-        _ = fcntl(STDOUT_FILENO, F_SETNOSIGPIPE, 1)
+              fstat(STDOUT_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO,
+              fcntl(STDOUT_FILENO, F_SETNOSIGPIPE, 1) == 0 else {
+            exit(Int32(MeterDiagnostics.Result.unavailable.rawValue))
+        }
         let deadline = DispatchTime.now() + 59
         var announced = false
-        let result = MeterDiagnostics.system.run(pin: reloadBluetooth ? BluetoothReload.pin : nil) {
+        let result = MeterDiagnostics.system.run(pin: reloadBluetooth ? BluetoothReload.pin : nil, mayActivate: {
+            mayActivate(descriptor: STDIN_FILENO, deadline: deadline)
+        }) {
             var byte = MeterDiagnostics.Result.ready.rawValue
             announced = true
             guard write(STDOUT_FILENO, &byte, 1) == 1 else { return .unavailable }
@@ -172,6 +187,11 @@ final class MeterWindow {
             _ = write(STDOUT_FILENO, &byte, 1)
         }
         exit(Int32(result.rawValue))
+    }
+
+    static func mayActivate(descriptor: Int32, deadline: DispatchTime) -> Bool {
+        var input = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+        return deadline > .now() && poll(&input, 1, 0) == 0
     }
 
     static func waitForEnd(descriptor: Int32, deadline: DispatchTime) -> MeterDiagnostics.Result {

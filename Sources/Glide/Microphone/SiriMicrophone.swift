@@ -17,16 +17,22 @@ enum MicrophoneEvent: Equatable {
     case cleanup(Bool)
 }
 
-/// XPC may fail or time out instead of replying. Resolve at most once,
-/// requiring affirmative cleanup for a requested reload.
+/// Once begin is sent, either mode can have enabled diagnostics, even if
+/// prepared never arrives. Only an affirmative end reply proves cleanup.
 final class CleanupReceipt {
     private let lock = NSLock()
-    private let required: Bool
     private var completion: ((Bool) -> Void)?
 
-    init(required: Bool, completion: @escaping (Bool) -> Void) {
-        self.required = required
+    private init(completion: @escaping (Bool) -> Void) {
         self.completion = completion
+    }
+
+    static func request(beginSent: Bool, timeout: DispatchTimeInterval = .seconds(3),
+                        sendEnd: (CleanupReceipt) -> Void, completion: @escaping (Bool) -> Void) {
+        guard beginSent else { completion(true); return }
+        let receipt = CleanupReceipt(completion: completion)
+        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { receipt.finish(nil) }
+        sendEnd(receipt)
     }
 
     func finish(_ result: Bool?) {
@@ -34,7 +40,7 @@ final class CleanupReceipt {
             defer { completion = nil }
             return completion
         }
-        action?(result ?? !required)
+        action?(result == true)
     }
 }
 
@@ -48,7 +54,8 @@ final class SiriMicrophone: ObservableObject {
     @Published private(set) var presses = 0
     @Published private(set) var requested = false
     @Published private(set) var reloadArmed = false
-    @Published private(set) var reloadPending = false
+    @Published private var pendingCleanup: UUID?
+    var cleanupPending: Bool { pendingCleanup != nil }
     @Published private(set) var cleanupFailed = false
     @Published private(set) var reloadOnHold = false
     // This Mac only. Never inherit consent from the A1513 experiment or a
@@ -75,14 +82,14 @@ final class SiriMicrophone: ObservableObject {
     /// Only a freshly confirmed meter can authorize one service reload cycle.
     /// This is never stored in app defaults or exported with a mapping.
     func armReloadTest() {
-        guard current == nil, selected != nil, !reloadPending, !cleanupFailed else { return }
+        guard current == nil, selected != nil, !cleanupPending, !cleanupFailed else { return }
         reloadArmed = true
     }
 
     func setReloadOnHold(_ enabled: Bool) {
         if enabled {
             guard selected?.product == RemoteModel.a3592.rawValue, current == nil,
-                  !cleanupFailed, !reloadPending else { return }
+                  !cleanupFailed, !cleanupPending else { return }
             preferences?.set("confirmed", forKey: Self.reloadKey)
         } else {
             preferences?.removeObject(forKey: Self.reloadKey)
@@ -124,7 +131,7 @@ final class SiriMicrophone: ObservableObject {
             ? reloadArmed : product == RemoteModel.a3592.rawValue && reloadOnHold)
         reloadArmed = false
         guard !cleanupFailed else { status = .failed("Check Bluetooth diagnostic settings"); return }
-        guard !reloadPending else { return }
+        guard !cleanupPending else { return }
         let clickpad = product == RemoteModel.a3592.rawValue
         let hold: MicrophoneHold
         if clickpad {
@@ -134,7 +141,8 @@ final class SiriMicrophone: ObservableObject {
             hold = makeHold()
         } else { return }
         current = hold
-        reloadPending = reload
+        let press = UUID()
+        pendingCleanup = press
         currentDestination = destination
         testFrames = 0
         requested = false
@@ -160,7 +168,8 @@ final class SiriMicrophone: ObservableObject {
             // Cleanup completes after release, possibly after the hold has
             // deallocated. A failed cleanup blocks subsequent audio requests.
             if case .cleanup(let ok) = event {
-                if reload { self.reloadPending = false }
+                guard self.pendingCleanup == press else { return }
+                self.pendingCleanup = nil
                 guard !ok, !self.cleanupFailed else { return }
                 self.cleanupFailed = true
                 self.reloadArmed = false
@@ -302,7 +311,7 @@ private final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents 
     private var live = false
     private var waiting = "Audio helper timed out"
     private var inputRequestDeclined = false
-    private var needsReloadReceipt = false
+    private var beginSent = false
     private var lastFrame: TimeInterval = 0
     private let began = ProcessInfo.processInfo.systemUptime
     private var client: MicrophoneRequest? { connection.remoteObjectProxy as? MicrophoneRequest }
@@ -317,7 +326,11 @@ private final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents 
         connection.remoteObjectInterface = NSXPCInterface(with: MicrophoneRequest.self)
         connection.exportedInterface = NSXPCInterface(with: MicrophoneEvents.self)
         connection.exportedObject = self
-        connection.interruptionHandler = { [weak self] in self?.failed("Microphone helper interrupted") }
+        connection.interruptionHandler = { [weak self] in
+            // A replacement helper cannot acknowledge this session.
+            self?.connection.invalidate()
+            self?.failed("Microphone helper interrupted")
+        }
         connection.invalidationHandler = { [weak self] in self?.failed("Reinstall the audio helper") }
         connection.resume()
         Self.queue.async { [self] in
@@ -347,8 +360,10 @@ private final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents 
             guard self.active else { return }
             self.isMeter = destination == .meter
             guard let client = self.client else { self.finish(.failed("Audio helper unavailable")); return }
-            self.needsReloadReceipt = reloadBluetooth && (self.isMeter || self.clickpad != nil)
-            client.begin(meter: self.isMeter, clickpad: self.clickpad != nil, reloadBluetooth: self.needsReloadReceipt)
+            let reload = reloadBluetooth && (self.isMeter || self.clickpad != nil)
+            guard self.active else { return }
+            self.beginSent = true
+            client.begin(meter: self.isMeter, clickpad: self.clickpad != nil, reloadBluetooth: reload)
             self.lastFrame = ProcessInfo.processInfo.systemUptime
             // Renewal requires a responsive main loop receiving HID release
             // events. An app crash or hang also expires the helper's lease.
@@ -455,19 +470,20 @@ private final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents 
         guard first else { return }
         Self.queue.async {
             self.heartbeat?.cancel()
-            self.audio?.stop()
-            self.lock.withLock { self.audio = nil }
+            // Request diagnostic cleanup before potentially blocking HAL teardown.
+            // The output buffer is already muted and cannot be reused.
             let connection = self.connection
             let report = self.report
-            let receipt = CleanupReceipt(required: self.needsReloadReceipt) { success in
+            CleanupReceipt.request(beginSent: self.beginSent) { receipt in
+                let proxy = connection.remoteObjectProxyWithErrorHandler { _ in receipt.finish(nil) }
+                guard let helper = proxy as? MicrophoneRequest else { receipt.finish(nil); return }
+                helper.end { receipt.finish($0) }
+            } completion: { success in
                 DispatchQueue.main.async { report?(.cleanup(success)) }
                 connection.invalidate()
             }
-            let proxy = connection.remoteObjectProxyWithErrorHandler { _ in receipt.finish(nil) }
-            if let helper = proxy as? MicrophoneRequest {
-                helper.end { receipt.finish($0) }
-                Self.queue.asyncAfter(deadline: .now() + 3) { receipt.finish(nil) }
-            } else { receipt.finish(nil) }
+            self.audio?.stop()
+            self.lock.withLock { self.audio = nil }
             if self.started && self.clickpad == nil { _ = self.stream(false) }
             if let device = self.device { IOHIDDeviceClose(device, 0) }
             self.device = nil

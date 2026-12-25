@@ -126,7 +126,7 @@ struct MicrophonePanel: View {
     }
 
     private var canManage: Bool {
-        !openingInstaller && !testing && !restart.busy && !microphone.reloadPending &&
+        !openingInstaller && !testing && !restart.busy && !microphone.cleanupPending &&
             microphone.status != .starting && microphone.status != .live
     }
 
@@ -354,7 +354,8 @@ struct MicrophonePanel: View {
 
     private var canRestart: Bool {
         AudioRestart.allowed(step: setup.step, busy: restart.busy || restart == .unavailable,
-                             testing: testing, active: microphone.requested || microphone.status == .live
+                             testing: testing, active: microphone.cleanupPending || microphone.cleanupFailed
+                                || microphone.requested || microphone.status == .live
                                 || microphone.status == .starting)
     }
 
@@ -456,7 +457,7 @@ extension SiriMicrophone {
         case .failed(let message): return message
         case .idle:
             if reloadArmed { return "Hold Siri to test reload" }
-            if reloadPending { return "Checking cleanup…" }
+            if cleanupPending { return "Checking cleanup…" }
             if testFrames > 0 { return String(format: "%.2f s received", Double(testFrames) / 50) }
             return "Hold Siri and speak"
         }

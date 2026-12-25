@@ -28,6 +28,8 @@ final class BluetoothReloadTests: XCTestCase {
     func testOnlyStableServiceWithNonDefaultDispositionIsEligible() {
         var info = service
         XCTAssertNil(BluetoothReload.eligible(info, now: 129))
+        XCTAssertNil(BluetoothReload.eligible(info, now: 130, microseconds: 41))
+        XCTAssertNotNil(BluetoothReload.eligible(info, now: 130, microseconds: 42))
         XCTAssertNotNil(BluetoothReload.eligible(info, now: 131))
         info.kp_proc.p_sigignore = 1 << (SIGUSR2 - 1)
         XCTAssertNil(BluetoothReload.eligible(info, now: 131))

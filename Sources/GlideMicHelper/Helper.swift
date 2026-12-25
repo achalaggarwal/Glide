@@ -34,9 +34,9 @@ private final class Helper: NSObject, NSXPCListenerDelegate {
     }
 
     func listener(_ listener: NSXPCListener, shouldAcceptNewConnection connection: NSXPCConnection) -> Bool {
-        let uid = connection.effectiveUserIdentifier
-        guard Self.currentUser(uid) else { return false }
-        let session = CaptureSession(connection)
+        let client = MicrophoneClient(uid: connection.effectiveUserIdentifier)
+        guard client.authorized else { return false }
+        let session = CaptureSession(connection, client: client)
         connection.exportedInterface = NSXPCInterface(with: MicrophoneRequest.self)
         connection.exportedObject = session
         connection.remoteObjectInterface = NSXPCInterface(with: MicrophoneEvents.self)
@@ -45,10 +45,61 @@ private final class Helper: NSObject, NSXPCListenerDelegate {
         connection.resume()
         return true
     }
+}
 
-    static func currentUser(_ uid: uid_t) -> Bool {
+/// The XPC callbacks can end a hold while the capture queue is still
+/// validating the Apple runtime. Recheck this client before each setup step.
+final class MicrophoneClient {
+    enum Request { case hold, restart }
+    private let uid: uid_t
+    private let consoleUser: () -> uid_t?
+    private let lock = NSLock()
+    private var request: Request?
+    private var closed = false
+    private var lifetime: Pipe?
+
+    init(uid: uid_t, consoleUser: @escaping () -> uid_t? = {
         var info = stat()
-        return uid != 0 && stat("/dev/console", &info) == 0 && uid == info.st_uid
+        return stat("/dev/console", &info) == 0 ? info.st_uid : nil
+    }) {
+        self.uid = uid
+        self.consoleUser = consoleUser
+    }
+
+    var authorized: Bool {
+        uid != 0 && uid == consoleUser() && lock.withLock { !closed }
+    }
+
+    func claim(_ next: Request) -> Bool {
+        lock.withLock {
+            guard !closed, request == nil else { return false }
+            request = next
+            return true
+        }
+    }
+
+    // A fresh connection after an XPC interruption cannot acknowledge
+    // cleanup for a hold that started on a previous connection.
+    var receivedHold: Bool { lock.withLock { request == .hold } }
+    var isClosed: Bool { lock.withLock { closed } }
+
+    // Release and XPC loss must reach the child even while the parent is
+    // blocked waiting for the child's startup handshake.
+    func beginDiagnostics() -> Pipe? {
+        lock.withLock {
+            guard request == .hold, !closed, lifetime == nil else { return nil }
+            let pipe = Pipe()
+            lifetime = pipe
+            return pipe
+        }
+    }
+
+    func close() {
+        lock.withLock {
+            closed = true
+            try? lifetime?.fileHandleForWriting.close()
+            lifetime = nil
+        }
     }
 }
 
@@ -58,10 +109,11 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
     private static var cleanupFailed = false
     private static var audioRestart = AudioRestart.system
     private let connection: NSXPCConnection
+    private let client: MicrophoneClient
     private var receiver: MicrophoneEvents? {
-        connection.remoteObjectProxy as? MicrophoneEvents
+        guard !client.isClosed else { return nil }
+        return connection.remoteObjectProxy as? MicrophoneEvents
     }
-    private var started = false
     private var finished = false
     private var reader: DispatchSourceRead?
     private var errorReader: DispatchSourceRead?
@@ -73,38 +125,47 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
     private typealias Parser = RemoteSpeech
     private var parser = Parser()
     private var clickpad: A3592HelperStream?
+    private var cancelRemoteMonitor: (() -> Void)?
 
-    init(_ connection: NSXPCConnection) { self.connection = connection }
+    init(_ connection: NSXPCConnection, client: MicrophoneClient) {
+        self.connection = connection
+        self.client = client
+    }
 
     func restartAudio(reply: @escaping (Bool) -> Void) {
+        guard client.claim(.restart) else { reply(false); return }
         // Serialize with capture and its cleanup. Never queue a restart behind
         // a stalled operation and deliver it long after the user confirmed.
         let deadline = DispatchTime.now() + 3
         Self.queue.async {
-            guard !self.started, !self.finished else { reply(false); return }
-            self.started = true
+            defer { self.stop(notifying: true) }
+            guard !self.finished, !Self.cleanupFailed else { reply(false); return }
             let result = Self.audioRestart.request(captureActive: Self.active != nil) {
-                DispatchTime.now() < deadline && Helper.currentUser(self.connection.effectiveUserIdentifier)
+                DispatchTime.now() < deadline && self.client.authorized
             }
             reply(result)
-            self.stop(notifying: true)
         }
     }
 
     func begin(meter: Bool, clickpad: Bool, reloadBluetooth: Bool) {
+        guard client.claim(.hold) else { return }
         Self.queue.async { self.start(meter: meter, a3592: clickpad, reloadBluetooth: reloadBluetooth) }
     }
-    func disconnected() { Self.queue.async { self.stop() } }
+    func disconnected() {
+        client.close()
+        Self.queue.async { self.stop() }
+    }
     func end(reply: @escaping (Bool) -> Void) {
+        client.close()
         Self.queue.async {
             self.stop(notifying: true)
-            reply(!Self.cleanupFailed)
+            reply(self.client.receivedHold && !Self.cleanupFailed)
         }
     }
     func renew() {
         Self.queue.async {
-            guard self.started, !self.finished else { self.stop(); return }
-            guard Helper.currentUser(self.connection.effectiveUserIdentifier) else { self.stop(); return }
+            guard !self.finished, self.client.receivedHold else { self.stop(); return }
+            guard self.checkClient() else { return }
             if !self.sawOutput {
                 self.receiver?.pending(self.startup.message)
             } else if let clickpad = self.clickpad {
@@ -116,19 +177,25 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
         }
     }
 
+    private func checkClient() -> Bool {
+        guard client.authorized else { fail("Microphone unavailable"); return false }
+        return true
+    }
+
     private func start(meter: Bool, a3592: Bool, reloadBluetooth: Bool) {
-        guard !finished, !started else { return }
-        started = true
+        guard !finished, checkClient() else { return }
         guard !Self.cleanupFailed else { fail(MeterDiagnostics.Result.cleanupFailed.message); return }
         guard meter || a3592 || !reloadBluetooth else { fail("Reload unavailable for this input"); return }
-        guard Helper.currentUser(connection.effectiveUserIdentifier),
-              Self.active == nil else { fail("Microphone in use"); return }
+        guard Self.active == nil else { fail("Microphone in use"); return }
         Self.active = self
         if a3592 {
             guard let endpoint = ClickpadMicrophone.find(),
                   let selected = A3592HelperStream(address: endpoint.address, soleRemote: endpoint.soleRemote)
             else { fail("No unique A3592 microphone"); return }
             clickpad = selected
+            cancelRemoteMonitor = endpoint.monitorSoleRemote(on: Self.queue) { [weak self] in
+                self?.clickpad?.requireAddress()
+            }
         }
         let tool = URL(fileURLWithPath: MicrophoneIPC.logger)
         let framework = URL(fileURLWithPath: MicrophoneIPC.decoder, isDirectory: true)
@@ -137,7 +204,8 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
             fail("Reinstall the audio helper"); return
         }
         if MicrophoneIPC.usesLiveDiagnostics(meter: meter) {
-            let window = MeterWindow()
+            guard checkClient(), let lifetime = client.beginDiagnostics() else { return }
+            let window = MeterWindow(lifetime: lifetime)
             meterWindow = window
             if let error = window.start(reloadBluetooth: reloadBluetooth, onEnd: { [weak self] message in
                 Self.queue.async { [weak self] in self?.fail(message) }
@@ -146,6 +214,7 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
             }
         }
 
+        guard checkClient() else { return }
         let task = Process()
         task.executableURL = tool
         task.arguments = PacketLoggerTerminal.arguments
@@ -161,6 +230,7 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
         do { descriptor = try PacketLoggerTerminal.start(task) }
         catch { fail("PacketLogger failed to start"); return }
         process = task
+        guard checkClient() else { close(descriptor); return }
         let errorSource = DispatchSource.makeReadSource(fileDescriptor: errorFD, queue: Self.queue)
         errorSource.setCancelHandler { try? errorFile.close() }
         errorSource.setEventHandler { [weak self] in self?.readStartup(errorFD) }
@@ -190,7 +260,7 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
     }
 
     private func readBlock(_ fd: Int32) {
-        guard !finished else { return }
+        guard !finished, checkClient() else { return }
         var bytes = [UInt8](repeating: 0, count: 8192)
         let n = read(fd, &bytes, bytes.count)
         if n < 0 && (errno == EAGAIN || errno == EINTR) { return }
@@ -221,12 +291,15 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
     private func stop(notifying: Bool = false) {
         guard !finished else { return }
         finished = true
+        client.close()
         if Self.active === self { Self.active = nil }
         lease?.cancel()
         reader?.cancel()
         errorReader?.cancel()
         startup = PacketLoggerStartup()
         parser = Parser()
+        cancelRemoteMonitor?()
+        cancelRemoteMonitor = nil
         clickpad = nil
         if let process, process.isRunning { process.terminate() }
         process = nil
@@ -247,10 +320,10 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
         var code: SecStaticCode?
         var requirement: SecRequirement?
         let apple = "identifier \"\(identifier)\" and anchor apple"
-        let flags = SecCSFlags()
-        guard SecStaticCodeCreateWithPath(url as CFURL, flags, &code) == errSecSuccess, let code,
-              SecRequirementCreateWithString(apple as CFString, flags, &requirement) == errSecSuccess,
+        guard SecStaticCodeCreateWithPath(url as CFURL, [], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(apple as CFString, [], &requirement) == errSecSuccess,
               let requirement else { return false }
-        return SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess
+        let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate)
+        return SecStaticCodeCheckValidity(code, flags.union(.noNetworkAccess), requirement) == errSecSuccess
     }
 }

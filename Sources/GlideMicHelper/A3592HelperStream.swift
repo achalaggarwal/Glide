@@ -4,9 +4,11 @@ import GlideMicIPC
 /// One hold on a verified A3592. Never expose rows or identifiers to the client.
 struct A3592HelperStream {
     private let address: UInt64
-    private let allowMissingAddress: Bool
+    private var allowMissingAddress: Bool
+    private var foreignLinks = Set<UInt16>()
     private var candidate: (link: UInt16, attribute: UInt16, seq: UInt16, count: Int)?
-    private var redacted = false
+    private enum Source { case selected, redacted, other }
+    private var fragmentSource: Source?
     private var hasEnvelope = false
     private var connection: UInt16?
     private var attribute: UInt16?
@@ -34,6 +36,16 @@ struct A3592HelperStream {
               mac != 0, mac != 0xFFFFFFFFFFFF else { return nil }
         self.address = mac
         allowMissingAddress = soleRemote
+    }
+
+    /// A change in the set of wireless remotes revokes the fallback until
+    /// the next hold, including partial packets already in the reader.
+    mutating func requireAddress() {
+        allowMissingAddress = false
+        candidate = nil
+        rows = PacketLoggerRows()
+        fragment.removeAll()
+        assembling = nil
     }
 
     mutating func end() {
@@ -78,18 +90,25 @@ struct A3592HelperStream {
         received = true
         // Only a structurally valid inbound ACL can establish capture.
         // A redacted link is insufficient to claim the remote was identified.
-        guard acceptsAddress(fields) else {
+        let source = source(fields, handle: handle)
+        // A known foreign link cannot become the selected remote just
+        // because PacketLogger stops reporting its address.
+        if source == .other { foreignLinks.insert(handle) }
+        guard let source, source == .selected ||
+                (source == .redacted && allowMissingAddress && !foreignLinks.contains(handle)) else {
             if assembling == handle { fragment.removeAll() }
             if candidate?.link == handle { candidate = nil }
             return nil
         }
+        let redacted = source == .redacted
         if !redacted { matched = true }
         if start {
             fragment.removeAll(keepingCapacity: true)
             assembling = handle
+            fragmentSource = source
         } else if assembling != handle {
             return nil
-        } else if boundary != 1 || fragment.isEmpty || fragment.count + body.count > 215 {
+        } else if source != fragmentSource || fragment.isEmpty || fragment.count + body.count > 215 {
             fragment.removeAll()
             return nil
         }
@@ -132,28 +151,34 @@ struct A3592HelperStream {
         return packet
     }
 
-    private mutating func acceptsAddress(_ fields: PacketLoggerRows.Fields) -> Bool {
+    private func source(_ fields: PacketLoggerRows.Fields, handle: UInt16) -> Source? {
         let direction = fields.endIndex
-        redacted = true
-        guard direction > 0 else { return false }
+        guard direction > 0 else { return nil }
         let tag = fields[direction - 1]
-        guard (3...6).contains(tag.count), tag.starts(with: "0x".utf8),
-              tag.dropFirst(2).allSatisfy({ PacketLoggerRows.nibble($0) != nil }) else { return false }
-        guard direction >= 2 else { return allowMissingAddress }
+        guard (3...6).contains(tag.count), tag.starts(with: "0x".utf8) else { return nil }
+        var link: UInt16 = 0
+        for byte in tag.dropFirst(2) {
+            guard let digit = PacketLoggerRows.nibble(byte) else { return nil }
+            link = link << 4 | UInt16(digit)
+        }
+        guard link == handle else { return nil }
+        guard direction >= 2 else { return .redacted }
         let column = fields[direction - 2]
         if let mac = Self.mac(column) {
-            redacted = mac == 0
-            return mac == address || (redacted && allowMissingAddress)
+            if mac == 0 { return .redacted }
+            return mac == address ? .selected : .other
         }
         // In a row with an omitted address, the timestamp immediately
         // precedes the handle. Never treat malformed addresses as omissions.
-        guard allowMissingAddress, direction == 2 || !fields[direction - 3].contains(58) else { return false }
+        guard direction == 2 || !fields[direction - 3].contains(58) else { return nil }
         let time = column.split(separator: 46, omittingEmptySubsequences: false)
         guard time.count <= 2, time.count == 1 || (!time[1].isEmpty && time[1].allSatisfy({ (48...57).contains($0) })) else {
-            return false
+            return nil
         }
         let parts = time[0].split(separator: 58, omittingEmptySubsequences: false)
-        return parts.count == 3 && parts.allSatisfy { $0.count == 2 && $0.allSatisfy { (48...57).contains($0) } }
+        guard parts.count == 3 && parts.allSatisfy({ $0.count == 2 && $0.allSatisfy { (48...57).contains($0) } })
+        else { return nil }
+        return .redacted
     }
 
     private static func mac(_ bytes: ArraySlice<UInt8>) -> UInt64? {

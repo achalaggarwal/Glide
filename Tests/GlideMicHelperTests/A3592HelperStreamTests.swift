@@ -162,7 +162,7 @@ final class A3592HelperStreamTests: XCTestCase {
         XCTAssertEqual(parser.frames, 0)
     }
 
-    func testFragmentedRedactedFramesMustRequalifyAfterAddressConflict() throws {
+    func testForeignLinkCannotQualifyByRedactingItsAddress() throws {
         var parser = try XCTUnwrap(A3592HelperStream(address: address, soleRemote: true))
         func split(_ seq: UInt16) -> Data {
             let frame = notification(seq)
@@ -171,7 +171,42 @@ final class A3592HelperStreamTests: XCTestCase {
         XCTAssertEqual(read(split(1) + split(2), &parser), [])
         XCTAssertEqual(parser.waitingForAudio, "Incomplete A3592 audio")
         XCTAssertEqual(read(row(notification(3), mac: other) + split(3) + split(4), &parser), [])
-        XCTAssertEqual(read(split(5), &parser), [5])
+        XCTAssertEqual(read(split(5) + split(6), &parser), [])
+        XCTAssertEqual(read(row(notification(7)), &parser), [7])
+    }
+
+    func testSecondRemoteRevokesFallbackForEntireHold() throws {
+        for count in 0...4 {
+            var parser = try XCTUnwrap(A3592HelperStream(address: address, soleRemote: true))
+            for index in 0..<count {
+                let sequence = UInt16(index)
+                XCTAssertEqual(read(row(notification(sequence), mac: zero), &parser), index < 2 ? [] : [sequence])
+            }
+            let partial = row(notification(UInt16(count)), mac: zero)
+            XCTAssertEqual(read(partial.prefix(80), &parser), [])
+            parser.requireAddress()
+            XCTAssertEqual(read(partial.dropFirst(80), &parser), [])
+            for index: UInt16 in 5...9 {
+                XCTAssertEqual(read(row(notification(index), mac: index.isMultiple(of: 2) ? zero : ""), &parser), [])
+            }
+            XCTAssertEqual(read(row(notification(10), mac: other), &parser), [])
+            XCTAssertEqual(read(row(notification(11)), &parser), [11])
+            XCTAssertEqual(read(row(notification(12), mac: zero), &parser), [])
+        }
+    }
+
+    func testAddressCannotChangeBetweenFragmentsOrDisagreeWithACL() throws {
+        var parser = try XCTUnwrap(A3592HelperStream(address: address, soleRemote: true))
+        let frame = notification(1)
+        let mismatched = String(decoding: row(frame), as: UTF8.self)
+            .replacingOccurrences(of: "0x0042", with: "0x0043")
+        XCTAssertEqual(read(Data(mismatched.utf8), &parser), [])
+        for (first, last) in [(zero, address), (address, zero)] {
+            let start = row(Array(frame.prefix(27)), mac: first)
+            let tail = row(Array(frame.dropFirst(27)), mac: last, boundary: 1)
+            XCTAssertEqual(read(start + tail, &parser), [])
+        }
+        XCTAssertEqual(read(row(frame), &parser), [1])
     }
 
     func testAddressAndAttributePinOnlyAfterCompleteValidAudio() throws {
@@ -223,7 +258,8 @@ final class A3592HelperStreamTests: XCTestCase {
         XCTAssertEqual(read(audio(0) + audio(1) + audio(3) + audio(4, 2) + audio(5, 2, 0x36), &parser), [])
         XCTAssertEqual(read(audio(6) + audio(7) + audio(8) + audio(9), &parser), [8, 9])
         XCTAssertEqual(read(audio(10, 2) + audio(10, 1, 0x36) + row(notification(10, attribute: 0x35), mac: other, link: 1), &parser), [])
-        XCTAssertEqual(read(audio(10), &parser), [10])
+        XCTAssertEqual(read(audio(10) + audio(11) + audio(12), &parser), [])
+        XCTAssertEqual(read(row(notification(13, attribute: 0x35), link: 1), &parser), [13])
     }
 
     func testFragmentationInterleavingAndStaleContinuations() throws {

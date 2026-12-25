@@ -32,13 +32,11 @@ final class ClickpadVoiceTests: XCTestCase {
             XCTAssertEqual(first.reload, cancel == "none")
             XCTAssertFalse(mic.reloadArmed)
             mic.edge(down: false, destination: nil, product: nil)
-            if first.reload {
-                XCTAssertTrue(mic.reloadPending)
-                mic.edge(down: true, destination: .meter, product: remote.product)
-                XCTAssertTrue(second.starts.isEmpty)
-            }
+            XCTAssertTrue(mic.cleanupPending)
+            mic.edge(down: true, destination: .meter, product: remote.product)
+            XCTAssertTrue(second.starts.isEmpty)
             first.emit(.cleanup(true))
-            XCTAssertFalse(mic.reloadPending)
+            XCTAssertFalse(mic.cleanupPending)
             mic.edge(down: true, destination: .meter, product: remote.product)
             XCTAssertEqual(second.starts, [.meter])
             XCTAssertFalse(second.reload)
@@ -66,14 +64,56 @@ final class ClickpadVoiceTests: XCTestCase {
         XCTAssertEqual(hold.starts, [.meter])
     }
 
-    func testReloadReceiptRejectsMissingConfirmationAndResolvesOnce() {
+    func testFailureBeforeBeginDoesNotContactHelperOrBlockNextHold() {
+        var confirmed: Bool?
+        CleanupReceipt.request(beginSent: false) { _ in
+            XCTFail("No diagnostics were requested")
+        } completion: { confirmed = $0 }
+        XCTAssertEqual(confirmed, true)
+    }
+
+    func testEveryBeginNeedsPositiveCleanupEvenBeforePreparedAndResolvesOnce() {
         for response: Bool? in [nil, false, true] {
             var results: [Bool] = []
-            let receipt = CleanupReceipt(required: true) { results.append($0) }
-            receipt.finish(response)
-            receipt.finish(true)
-            receipt.finish(nil)
+            CleanupReceipt.request(beginSent: true) { receipt in
+                receipt.finish(response)
+                receipt.finish(true)
+                receipt.finish(nil)
+            } completion: { results.append($0) }
             XCTAssertEqual(results, [response == true])
+        }
+    }
+
+    func testLostReplyAfterNonReloadCaptureBlocksRepressAndIgnoresLateSuccess() throws {
+        for destination in [MicrophoneDestination.meter, .virtualInput] {
+            let hold = Hold()
+            let mic = SiriMicrophone(makeClickpad: { _ in hold }, makeHold: { XCTFail(); return Hold() })
+            mic.onStreamLost = { XCTFail("A3592 shortcut uses physical release") }
+            mic.remoteChanged(remote)
+            mic.edge(down: true, destination: destination, product: remote.product)
+            XCTAssertFalse(hold.reload)
+            hold.emit(.requested)
+            hold.emit(.level(0.4))
+            mic.edge(down: false, destination: nil, product: nil)
+            XCTAssertTrue(mic.cleanupPending)
+            mic.edge(down: true, destination: destination, product: remote.product)
+            hold.emit(.level(0.8))
+            XCTAssertEqual(mic.level, 0)
+            XCTAssertEqual(hold.starts.count, 1)
+            let timeout = expectation(description: "Missing end reply pauses audio")
+            var delayed: CleanupReceipt?
+            CleanupReceipt.request(beginSent: true, timeout: .milliseconds(10)) { delayed = $0 } completion: { ok in
+                DispatchQueue.main.async {
+                    hold.emit(.cleanup(ok))
+                    timeout.fulfill()
+                }
+            }
+            wait(for: [timeout], timeout: 1)
+            try XCTUnwrap(delayed).finish(true)
+            XCTAssertTrue(mic.cleanupFailed)
+            XCTAssertFalse(mic.cleanupPending)
+            mic.edge(down: true, destination: destination, product: remote.product)
+            XCTAssertEqual(hold.starts.count, 1)
         }
     }
 
@@ -96,6 +136,7 @@ final class ClickpadVoiceTests: XCTestCase {
         mic.setReloadOnHold(true)
         XCTAssertFalse(mic.reloadOnHold)
         mic.edge(down: false, destination: nil, product: nil)
+        first.emit(.cleanup(true))
         mic.setReloadOnHold(true)
         let relaunched = makeMic()
         XCTAssertTrue(relaunched.reloadOnHold)
@@ -108,11 +149,13 @@ final class ClickpadVoiceTests: XCTestCase {
         relaunched.edge(down: true, destination: .meter, product: remote.product)
         XCTAssertFalse(meter.reload)
         relaunched.stop()
+        meter.emit(.cleanup(true))
         let black = RemoteIdentity(product: RemoteModel.a1513.rawValue, identifier: "other")
         relaunched.remoteChanged(black)
         relaunched.edge(down: true, destination: .virtualInput, product: black.product)
         XCTAssertFalse(gen1.reload)
         relaunched.remoteChanged(remote)
+        gen1.emit(.cleanup(true))
         relaunched.edge(down: true, destination: .virtualInput, product: remote.product)
         XCTAssertTrue(final.reload)
         relaunched.edge(down: false, destination: nil, product: nil)
@@ -191,7 +234,7 @@ final class ClickpadVoiceTests: XCTestCase {
         XCTAssertEqual(buttons.up(.siri, at: 0.6), [.end(longPress)])
         XCTAssertEqual(hold.stops, 1)
         hold.emit(.cleanup(true))
-        XCTAssertFalse(mic.reloadPending)
+        XCTAssertFalse(mic.cleanupPending)
         XCTAssertEqual(mic.status, .idle)
         XCTAssertEqual(mic.level, 0)
         XCTAssertTrue(mic.levels.isEmpty)
@@ -209,6 +252,12 @@ final class ClickpadVoiceTests: XCTestCase {
         XCTAssertEqual(first.stops, 1)
         XCTAssertEqual(mic.level, 0)
         mic.edge(down: true, destination: .virtualInput, product: remote.product)
+        XCTAssertTrue(second.starts.isEmpty)
+        first.emit(.cleanup(true))
+        mic.edge(down: true, destination: .virtualInput, product: remote.product)
+        first.emit(.cleanup(false))
+        XCTAssertTrue(mic.cleanupPending)
+        XCTAssertFalse(mic.cleanupFailed)
         second.emit(.level(0.6))
         first.emit(.failed("Expired"))
         first.emit(.level(0.8))
@@ -274,11 +323,13 @@ final class ClickpadVoiceTests: XCTestCase {
         XCTAssertEqual(mic.status, .starting)
         release()
         XCTAssertEqual(mic.status, .failed("No A3592 match"))
+        holds[0].emit(.cleanup(true))
 
         press(holds[1])
         holds[0].emit(.pending("Late update"))
         release()
         XCTAssertEqual(mic.status, .failed("No audio received"))
+        holds[1].emit(.cleanup(true))
 
         press(holds[2])
         holds[2].emit(.pending("No PacketLogger output"))

@@ -16,7 +16,10 @@ private final class Hold: MicrophoneHold {
         starts += 1
         send = event
     }
-    func stop() { stops += 1 }
+    func stop() {
+        stops += 1
+        send(.cleanup(true))
+    }
 }
 
 final class SiriMicrophoneTests: XCTestCase {
@@ -29,7 +32,6 @@ final class SiriMicrophoneTests: XCTestCase {
         mic.edge(down: true, destination: .meter, product: device.product)
         XCTAssertTrue(hold.reload)
         mic.edge(down: false, destination: nil, product: nil)
-        hold.send(.cleanup(true))
         mic.edge(down: true, destination: .virtualInput, product: device.product)
         XCTAssertFalse(hold.reload)
         mic.stop()
