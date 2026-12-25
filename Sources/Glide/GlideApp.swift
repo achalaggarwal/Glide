@@ -8,7 +8,20 @@ import GlideMicIPC
 enum GlideApp {
     static let title = "Glide"
 
+    static func versionLabel(info: [String: Any]? = Bundle.main.infoDictionary) -> String {
+        let version = info?["CFBundleShortVersionString"] as? String
+        let build = info?["CFBundleVersion"] as? String
+        var label = title
+        if let version, !version.isEmpty { label += " " + version }
+        if let build, !build.isEmpty { label += " (build " + build + ")" }
+        return label == title ? title + " (development)" : label
+    }
+
     static func main() {
+        if CommandLine.arguments.contains("--version") {
+            print(versionLabel())
+            return
+        }
         // The archive check must exit before starting the app or reading any devices.
         if CommandLine.arguments.contains("--verify-setup") {
             guard SectionTab.allCases.contains(.microphone), Configuration().microphoneEnabled != true,
@@ -60,6 +73,7 @@ enum GlideApp {
 private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate {
     private let model = GlideModel()
     private var window: NSWindow!
+    @MainActor private lazy var helpPanel = GlideHelp.makePanel(beside: window)
     private var item: NSStatusItem!
     private var timer: Timer?
     private var microphoneIndicator: AnyCancellable?
@@ -76,7 +90,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         if launch == .removal {
             launch.reconcile(&model.config, componentsPresent: MicrophoneSetup.hasComponents)
         }
-        let view = NSHostingView(rootView: SettingsView(model: model, launch: launch))
+        let view = NSHostingView(rootView: SettingsView(model: model, launch: launch) { [weak self] in
+            self?.showHelp()
+        })
         // Both panes already include the title bar area.
         view.safeAreaRegions = []
         view.sizingOptions = []
@@ -151,6 +167,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             entry.state = model.config.pad.mode == mode ? .on : .off
         }
         menu.addItem(.separator())
+        menu.addItem(withTitle: "Glide Help", action: #selector(showHelp), keyEquivalent: "?").target = self
+        menu.addItem(withTitle: "About Glide", action: #selector(showAbout), keyEquivalent: "").target = self
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Quit " + GlideApp.title, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 
@@ -160,6 +179,16 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     @objc private func suspend() { model.suspend() }
     @objc private func resume() { model.resume() }
     @objc private func reconnect() { model.restart() }
+
+    @MainActor @objc private func showHelp() {
+        helpPanel.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc private func showAbout() {
+        NSApp.orderFrontStandardAboutPanel(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     @objc private func showSettings() {
         model.windowVisible = true

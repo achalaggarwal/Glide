@@ -14,9 +14,11 @@ struct SettingsView: View {
     @ObservedObject var model: GlideModel
     @State private var section: SectionTab
     @State private var launch: MicrophoneLaunch
+    let showHelp: () -> Void
 
-    init(model: GlideModel, launch: MicrophoneLaunch = .controls) {
+    init(model: GlideModel, launch: MicrophoneLaunch = .controls, showHelp: @escaping () -> Void) {
         self.model = model
+        self.showHelp = showHelp
         _section = State(initialValue: launch.section)
         _launch = State(initialValue: launch)
     }
@@ -303,6 +305,13 @@ struct SettingsView: View {
                 Button("Restore Trackpad Defaults") { model.config.pad = PadOptions() }.buttonStyle(.link)
             }
             Spacer()
+            Button(action: showHelp) {
+                Image(systemName: "questionmark.circle").font(.system(size: 17)).frame(width: 26, height: 26)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Glide Help")
+            .help("Glide Help")
+            .keyboardShortcut("?", modifiers: .command)
             Menu {
                 Button(model.paused ? "Resume" : "Pause") { model.paused.toggle() }
                 Button("Reconnect") { model.restart() }

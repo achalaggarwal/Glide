@@ -154,6 +154,9 @@ Back shares the Menu mapping, and Center shares the original trackpad click mapp
 
 Select a row or click a button on the illustrated remote. A mapping can send a key combination, modifier, mouse button, media key or text. It can also open an app, file or URL, run an Apple Shortcut or shell command, switch pointer modes, or do nothing.
 
+**Shortcut help (build 15 and later)** — Click **?** in Settings or choose **Glide Help** from the menu bar. Keep the reference open while editing a button or swipe. The running version and build appear at the bottom of Help and in **About Glide**.
+
+- **Mission Control** — If Control + Up doesn’t work, choose **TV → Press → Open app, file or URL**, paste `/System/Applications/Mission Control.app` and click **Save**. Leave **Test** before trying the button.
 - **Push to talk** — for an app bound to Right Option, choose **Siri → Press → Modifier key → Right Option**. Leave **Hold** at **None**. Glide holds the key until you release Siri. Your dictation app uses its selected microphone. On the A1513 or A3592, you can select **Glide Microphone** and enable unmuting alongside Right Option.
 - **Press and hold** — a separate **Hold** assignment delays the short action until release. The long action starts at the configured threshold. Leave **Hold** at **None** for immediate key presses and dragging.
 - **Left and right modifiers** — select the side of Command, Option, Control or Shift. For a combination, use **Keyboard shortcut** and the L/R buttons. **Record** listens inside Glide. Stored shortcuts use physical key codes. Key names follow the US layout.

@@ -70,6 +70,8 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
     fi
     # Exercise the actual ZIP before publication. This mode never starts
     # remote access, opens Installer, loads an audio driver or captures sound.
+    build="$(plutil -extract CFBundleVersion raw "Glide.app/Contents/Info.plist")"
+    test "$("$executable" --version)" = "Glide $version (build $build)"
     test "$("$executable" --verify-setup)" = "Verified Glide microphone setup"
     pkgutil --expand-full Glide.app/Contents/Resources/Glide.pkg verified
     payload=verified/GlideAudio.pkg/Payload

@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 import GlideCore
 @testable import Glide
@@ -21,6 +22,23 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(SectionTab.initial, .buttons)
         XCTAssertEqual(RemoteReader.products, RemoteReport.products)
         XCTAssertEqual(SectionTab.allCases, [.buttons, .pad, .microphone, .test])
+    }
+
+    func testHelpUsesRunningBundleVersionAndBuild() {
+        let info = ["CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "42"]
+        XCTAssertEqual(GlideApp.versionLabel(info: info), "Glide 1.2.3 (build 42)")
+        XCTAssertEqual(GlideApp.versionLabel(info: ["CFBundleShortVersionString": "1.2.3"]), "Glide 1.2.3")
+        XCTAssertEqual(GlideApp.versionLabel(info: ["CFBundleVersion": "42"]), "Glide (build 42)")
+        XCTAssertEqual(GlideApp.versionLabel(info: nil), "Glide (development)")
+    }
+
+    func testHelpCopiesAnUnquotedPathForTheOpenAction() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        XCTAssertTrue(GlideHelp.copyMissionControlPath(to: board))
+        let path = try XCTUnwrap(board.string(forType: .string))
+        XCTAssertEqual(path, "/System/Applications/Mission Control.app")
+        XCTAssertEqual(Action.open(path).label, "Mission Control.app")
     }
 
     func testButtonMatchingSkipsChargingInterfaceAndNonButtonCollections() {
