@@ -10,7 +10,7 @@ enum PacketLoggerTerminal {
 
     /// The caller owns the master until its reader is cancelled. Both the
     /// production reader and the offline fixture tests launch through here.
-    static func start(_ task: Process) throws -> Int32 {
+    static func start(_ task: Process, stopBeforeCleanup lifetime: DiagnosticsLifetime? = nil) throws -> Int32 {
         var master: Int32 = -1, slave: Int32 = -1
         guard openpty(&master, &slave, nil, nil, nil) == 0 else { throw POSIXError(.ENXIO) }
         let terminal = FileHandle(fileDescriptor: slave, closeOnDealloc: true)
@@ -22,9 +22,19 @@ enum PacketLoggerTerminal {
             task.standardOutput = terminal
             task.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C"]
             task.currentDirectoryURL = URL(fileURLWithPath: "/")
+            if let lifetime {
+                guard lifetime.beginReading() else { throw POSIXError(.ECANCELED) }
+                let onExit = task.terminationHandler
+                task.terminationHandler = { process in
+                    // The capture queue may be waiting for the diagnostics child.
+                    lifetime.readerExited()
+                    onExit?(process)
+                }
+            }
             try task.run()
             return master
         } catch {
+            lifetime?.readerExited()
             close(master)
             throw error
         }

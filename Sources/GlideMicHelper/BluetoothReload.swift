@@ -20,15 +20,15 @@ struct BluetoothReload {
         return request()
     }
 
-    enum Refusal: Error { case service, state, identity, unsupported }
+    enum Refusal: Error { case service, state, recentStart, identity, unsupported }
 
     static func pin() throws -> BluetoothReload? {
         guard let send = sendToInstance else { throw Refusal.unsupported }
         guard let pid = servicePID() else { throw Refusal.service }
-        guard let original = inspect(pid) else { throw Refusal.state }
+        let original = try inspect(pid)
         guard let token = auditToken(pid), isAppleService(token) else { throw Refusal.identity }
-        guard inspect(pid) == original else { throw Refusal.state }
-        return BluetoothReload(original: original, current: { inspect(pid) }) {
+        guard try inspect(pid) == original else { throw Refusal.state }
+        return BluetoothReload(original: original, current: { try? inspect(pid) }) {
             // The kernel checks the generation in the audit token even if
             // the PID was reused between inspection and the system call.
             var pinned = token
@@ -68,18 +68,18 @@ struct BluetoothReload {
         return match
     }
 
-    private static func inspect(_ pid: pid_t) -> Identity? {
+    private static func inspect(_ pid: pid_t) throws -> Identity {
         var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         var info = kinfo_proc()
         var size = MemoryLayout<kinfo_proc>.size
         guard pid > 1, sysctl(&mib, 4, &info, &size, nil, 0) == 0,
-              size == MemoryLayout<kinfo_proc>.size, info.kp_proc.p_pid == pid else { return nil }
+              size == MemoryLayout<kinfo_proc>.size, info.kp_proc.p_pid == pid else { throw Refusal.state }
         var now = timeval()
-        guard gettimeofday(&now, nil) == 0 else { return nil }
-        return eligible(info, now: now.tv_sec, microseconds: now.tv_usec)
+        guard gettimeofday(&now, nil) == 0 else { throw Refusal.state }
+        return try eligible(info, now: now.tv_sec, microseconds: now.tv_usec)
     }
 
-    static func eligible(_ info: kinfo_proc, now: Int, microseconds: Int32 = 0) -> Identity? {
+    static func eligible(_ info: kinfo_proc, now: Int, microseconds: Int32 = 0) throws -> Identity {
         let proc = info.kp_proc
         let started = proc.p_un.__p_starttime
         // Dispatch signal sources conventionally use SIG_IGN. Refuse the
@@ -90,8 +90,11 @@ struct BluetoothReload {
               proc.p_flag & (P_TRACED | P_WEXIT) == 0,
               (proc.p_sigcatch | proc.p_sigignore) & mask != 0,
               started.tv_sec > 0, (0..<1_000_000).contains(started.tv_usec),
-              started.tv_sec < now - 30 ||
-                (started.tv_sec == now - 30 && started.tv_usec <= microseconds) else { return nil }
+              started.tv_sec < now || (started.tv_sec == now && started.tv_usec <= microseconds)
+        else { throw Refusal.state }
+        guard started.tv_sec < now - 30 ||
+                (started.tv_sec == now - 30 && started.tv_usec <= microseconds)
+        else { throw Refusal.recentStart }
         return Identity(pid: proc.p_pid, seconds: started.tv_sec, microseconds: started.tv_usec)
     }
 

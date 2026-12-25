@@ -56,7 +56,7 @@ final class MicrophoneClient {
     private let lock = NSLock()
     private var request: Request?
     private var closed = false
-    private var lifetime: Pipe?
+    private var lifetime: DiagnosticsLifetime?
 
     init(uid: uid_t, consoleUser: @escaping () -> uid_t? = {
         var info = stat()
@@ -85,19 +85,19 @@ final class MicrophoneClient {
 
     // Release and XPC loss must reach the child even while the parent is
     // blocked waiting for the child's startup handshake.
-    func beginDiagnostics() -> Pipe? {
+    func beginDiagnostics() -> DiagnosticsLifetime? {
         lock.withLock {
             guard request == .hold, !closed, lifetime == nil else { return nil }
-            let pipe = Pipe()
-            lifetime = pipe
-            return pipe
+            let window = DiagnosticsLifetime()
+            lifetime = window
+            return window
         }
     }
 
     func close() {
         lock.withLock {
             closed = true
-            try? lifetime?.fileHandleForWriting.close()
+            lifetime?.cancel()
             lifetime = nil
         }
     }
@@ -203,10 +203,17 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
               Self.validAppleCode(framework, identifier: "com.apple.PacketDecoder") else {
             fail("Reinstall the audio helper"); return
         }
+        let needsOrderedStop = a3592 && reloadBluetooth
         if MicrophoneIPC.usesLiveDiagnostics(meter: meter) {
             guard checkClient(), let lifetime = client.beginDiagnostics() else { return }
             let window = MeterWindow(lifetime: lifetime)
             meterWindow = window
+            if needsOrderedStop {
+                // Stop the reader ahead of the child's independent hard deadline.
+                Self.queue.asyncAfter(deadline: .now() + .seconds(MeterWindow.limitSeconds - 1)) { [weak self] in
+                    self?.fail(MeterDiagnostics.Result.expired.message)
+                }
+            }
             if let error = window.start(reloadBluetooth: reloadBluetooth, onEnd: { [weak self] message in
                 Self.queue.async { [weak self] in self?.fail(message) }
             }) {
@@ -227,7 +234,8 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
             Self.queue.async { [weak self] in self?.fail("PacketLogger stopped") }
         }
         let descriptor: Int32
-        do { descriptor = try PacketLoggerTerminal.start(task) }
+        let lifetime = needsOrderedStop ? meterWindow?.lifetime : nil
+        do { descriptor = try PacketLoggerTerminal.start(task, stopBeforeCleanup: lifetime) }
         catch { fail("PacketLogger failed to start"); return }
         process = task
         guard checkClient() else { close(descriptor); return }

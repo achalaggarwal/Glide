@@ -73,6 +73,7 @@ final class MeterWindowTests: XCTestCase {
     func testGuardRefusalsAreDistinctAndNeverWriteDiagnostics() {
         let cases: [(BluetoothReload.Refusal, MeterDiagnostics.Result)] = [
             (.service, .serviceMissing), (.state, .unsafeState),
+            (.recentStart, .recentStart),
             (.identity, .unverifiedService), (.unsupported, .unsupported)
         ]
         for (failure, expected) in cases {
@@ -105,9 +106,9 @@ final class MeterWindowTests: XCTestCase {
     func testReleaseDuringServiceVerificationPreventsWriteAndReload() throws {
         let client = MicrophoneClient(uid: 501) { 501 }
         XCTAssertTrue(client.claim(.hold))
-        let pipe = try XCTUnwrap(client.beginDiagnostics())
+        let lifetime = try XCTUnwrap(client.beginDiagnostics())
         XCTAssertNil(client.beginDiagnostics())
-        let descriptor = pipe.fileHandleForReading.fileDescriptor
+        let descriptor = lifetime.pipe.fileHandleForReading.fileDescriptor
         let deadline = DispatchTime.now() + 1
         XCTAssertTrue(MeterWindow.mayActivate(descriptor: descriptor, deadline: deadline))
         XCTAssertFalse(MeterWindow.mayActivate(descriptor: descriptor, deadline: .now()))
@@ -118,8 +119,54 @@ final class MeterWindowTests: XCTestCase {
             MeterWindow.mayActivate(descriptor: descriptor, deadline: deadline)
         }) { XCTFail("Unexpected hold"); return .ready }
         XCTAssertEqual(result, .unavailable)
+        XCTAssertFalse(lifetime.beginReading())
         XCTAssertNil(client.beginDiagnostics())
         XCTAssertTrue(events.isEmpty)
+    }
+
+    func testReloadWaitsForReaderExitOnReleaseOrDisconnect() throws {
+        let client = MicrophoneClient(uid: 501) { 501 }
+        XCTAssertTrue(client.claim(.hold))
+        let lifetime = try XCTUnwrap(client.beginDiagnostics())
+        let descriptor = lifetime.pipe.fileHandleForReading.fileDescriptor
+        let deadline = DispatchTime.now() + 1
+        let result = window.run(pin: { self.target }) {
+            XCTAssertTrue(lifetime.beginReading())
+            client.close()
+            client.close()
+            XCTAssertFalse(client.authorized)
+            XCTAssertFalse(lifetime.closedCleanly)
+            XCTAssertTrue(MeterWindow.mayActivate(descriptor: descriptor, deadline: deadline))
+            events.append("reader exited")
+            lifetime.readerExited()
+            lifetime.cancel()
+            return MeterWindow.waitForEnd(descriptor: descriptor, deadline: deadline)
+        }
+        XCTAssertEqual(result, .ready)
+        XCTAssertTrue(lifetime.closedCleanly)
+        XCTAssertEqual(events, ["set", "reload", "reader exited", "remove", "reload"])
+    }
+
+    func testUnexpectedReaderExitOrFailedLaunchClosesPipeImmediately() {
+        let lifetime = DiagnosticsLifetime()
+        XCTAssertTrue(lifetime.beginReading())
+        lifetime.readerExited()
+        lifetime.cancel()
+        let descriptor = lifetime.pipe.fileHandleForReading.fileDescriptor
+        XCTAssertFalse(MeterWindow.mayActivate(descriptor: descriptor, deadline: .now() + 1))
+        XCTAssertTrue(lifetime.closedCleanly)
+        XCTAssertFalse(lifetime.beginReading())
+    }
+
+    func testStuckReaderCannotHoldDiagnosticsOrReportCleanShutdown() {
+        let lifetime = DiagnosticsLifetime(grace: .milliseconds(10))
+        let descriptor = lifetime.pipe.fileHandleForReading.fileDescriptor
+        XCTAssertTrue(lifetime.beginReading())
+        lifetime.cancel()
+        lifetime.cancel()
+        XCTAssertEqual(MeterWindow.waitForEnd(descriptor: descriptor, deadline: .now() + 1), .ready)
+        lifetime.readerExited()
+        XCTAssertFalse(lifetime.closedCleanly)
     }
 
     func testReleaseDuringSyncRemovesPreferenceWithoutReload() {

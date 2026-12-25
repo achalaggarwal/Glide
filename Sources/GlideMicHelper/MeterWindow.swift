@@ -8,7 +8,7 @@ import OSLog
 struct MeterDiagnostics {
     enum Result: UInt8 {
         case ready, busy, unavailable, cleanupFailed, expired, reloadUnavailable
-        case serviceMissing, unsafeState, unverifiedService, unsupported
+        case serviceMissing, unsafeState, unverifiedService, unsupported, recentStart
 
         var message: String {
             switch self {
@@ -18,6 +18,7 @@ struct MeterDiagnostics {
             case .reloadUnavailable: return "Bluetooth reload unavailable"
             case .serviceMissing: return "Bluetooth service not identified"
             case .unsafeState: return "Bluetooth service not ready"
+            case .recentStart: return "Bluetooth started less than 30s ago"
             case .unverifiedService: return "Bluetooth identity unverified"
             case .unsupported: return "Guarded reload unsupported"
             default: return "Bluetooth diagnostics unavailable"
@@ -40,6 +41,7 @@ struct MeterDiagnostics {
         do { target = try pin?() }
         catch BluetoothReload.Refusal.service { return .serviceMissing }
         catch BluetoothReload.Refusal.state { return .unsafeState }
+        catch BluetoothReload.Refusal.recentStart { return .recentStart }
         catch BluetoothReload.Refusal.identity { return .unverifiedService }
         catch BluetoothReload.Refusal.unsupported { return .unsupported }
         catch { return .reloadUnavailable }
@@ -106,25 +108,77 @@ struct MeterDiagnostics {
     }()
 }
 
+/// Closing the pipe lets the child remove its preference and reload Bluetooth.
+/// During setup we must close immediately. Once an A3592 reload has a reader,
+/// let that reader detach first. Never depend on the capture queue for expiry.
+final class DiagnosticsLifetime {
+    let pipe = Pipe()
+    private enum State { case setup, reading, stopping, closed, timedOut }
+    private let lock = NSLock()
+    private var state = State.setup
+    private let grace: DispatchTimeInterval
+
+    init(grace: DispatchTimeInterval = .milliseconds(300)) { self.grace = grace }
+
+    var closedCleanly: Bool { lock.withLock { state == .closed } }
+
+    func beginReading() -> Bool {
+        lock.withLock {
+            guard state == .setup else { return false }
+            state = .reading
+            return true
+        }
+    }
+
+    func cancel() {
+        lock.withLock {
+            switch state {
+            case .setup: closePipe()
+            case .reading:
+                state = .stopping
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + grace) {
+                    self.lock.withLock {
+                        guard self.state == .stopping else { return }
+                        self.closePipe(timedOut: true)
+                    }
+                }
+            case .stopping, .closed, .timedOut: break
+            }
+        }
+    }
+
+    func readerExited() {
+        lock.withLock {
+            if state == .reading || state == .stopping { closePipe() }
+        }
+    }
+
+    private func closePipe(timedOut: Bool = false) {
+        state = timedOut ? .timedOut : .closed
+        try? pipe.fileHandleForWriting.close()
+    }
+}
+
 /// The child owns setup AND cleanup. Its private pipe closes on normal stop,
 /// XPC loss or parent exit. Even if the parent hangs it has its own deadline.
 /// No packet data, user-supplied arguments or paths cross these pipes.
 final class MeterWindow {
+    static let limitSeconds = 59
     static let argument = "--meter-window"
     static let reloadArgument = "--meter-window-reload"
     private let task = Process()
-    private let lifetime: Pipe
+    let lifetime: DiagnosticsLifetime
     private let status = Pipe()
     private var running = false
 
-    init(lifetime: Pipe) { self.lifetime = lifetime }
+    init(lifetime: DiagnosticsLifetime) { self.lifetime = lifetime }
 
     func start(reloadBluetooth: Bool, onEnd: @escaping (String) -> Void) -> String? {
         task.executableURL = URL(fileURLWithPath: MicrophoneIPC.directory + "/GlideMicHelper")
         task.arguments = [reloadBluetooth ? Self.reloadArgument : Self.argument]
         task.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C"]
         task.currentDirectoryURL = URL(fileURLWithPath: "/")
-        task.standardInput = lifetime
+        task.standardInput = lifetime.pipe
         task.standardOutput = status
         task.standardError = FileHandle.nullDevice
         task.terminationHandler = { process in
@@ -148,10 +202,10 @@ final class MeterWindow {
     func stop() -> Bool {
         guard running else { return true }
         running = false
-        try? lifetime.fileHandleForWriting.close()
+        lifetime.cancel()
         // Serialize cleanup before accepting another Siri press.
         task.waitUntilExit()
-        if task.terminationReason != .exit ||
+        if !lifetime.closedCleanly || task.terminationReason != .exit ||
             MeterDiagnostics.Result(rawValue: UInt8(clamping: task.terminationStatus)) == nil ||
             task.terminationStatus == Int32(MeterDiagnostics.Result.cleanupFailed.rawValue) {
             Logger(subsystem: MicrophoneIPC.service, category: "Meter").error("Bluetooth diagnostic cleanup failed")
@@ -172,7 +226,7 @@ final class MeterWindow {
               fcntl(STDOUT_FILENO, F_SETNOSIGPIPE, 1) == 0 else {
             exit(Int32(MeterDiagnostics.Result.unavailable.rawValue))
         }
-        let deadline = DispatchTime.now() + 59
+        let deadline = DispatchTime.now() + .seconds(limitSeconds)
         var announced = false
         let result = MeterDiagnostics.system.run(pin: reloadBluetooth ? BluetoothReload.pin : nil, mayActivate: {
             mayActivate(descriptor: STDIN_FILENO, deadline: deadline)

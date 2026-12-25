@@ -27,31 +27,41 @@ final class BluetoothReloadTests: XCTestCase {
 
     func testOnlyStableServiceWithNonDefaultDispositionIsEligible() {
         var info = service
-        XCTAssertNil(BluetoothReload.eligible(info, now: 129))
-        XCTAssertNil(BluetoothReload.eligible(info, now: 130, microseconds: 41))
-        XCTAssertNotNil(BluetoothReload.eligible(info, now: 130, microseconds: 42))
-        XCTAssertNotNil(BluetoothReload.eligible(info, now: 131))
+        XCTAssertThrowsError(try BluetoothReload.eligible(info, now: 99)) {
+            XCTAssertEqual($0 as? BluetoothReload.Refusal, .state)
+        }
+        XCTAssertThrowsError(try BluetoothReload.eligible(info, now: 129)) {
+            XCTAssertEqual($0 as? BluetoothReload.Refusal, .recentStart)
+        }
+        XCTAssertThrowsError(try BluetoothReload.eligible(info, now: 130, microseconds: 41)) {
+            XCTAssertEqual($0 as? BluetoothReload.Refusal, .recentStart)
+        }
+        XCTAssertNoThrow(try BluetoothReload.eligible(info, now: 130, microseconds: 42))
+        XCTAssertNoThrow(try BluetoothReload.eligible(info, now: 131))
         info.kp_proc.p_sigignore = 1 << (SIGUSR2 - 1)
-        XCTAssertNil(BluetoothReload.eligible(info, now: 131))
+        XCTAssertThrowsError(try BluetoothReload.eligible(info, now: 129)) {
+            XCTAssertEqual($0 as? BluetoothReload.Refusal, .state)
+        }
+        XCTAssertThrowsError(try BluetoothReload.eligible(info, now: 131))
         info.kp_proc.p_sigcatch = 1 << (SIGUSR1 - 1)
-        XCTAssertNotNil(BluetoothReload.eligible(info, now: 131))
+        XCTAssertNoThrow(try BluetoothReload.eligible(info, now: 131))
         info.kp_proc.p_flag = P_WEXIT
-        XCTAssertNil(BluetoothReload.eligible(info, now: 131))
+        XCTAssertThrowsError(try BluetoothReload.eligible(info, now: 131))
         info.kp_proc.p_flag = P_TRACED
-        XCTAssertNil(BluetoothReload.eligible(info, now: 131))
+        XCTAssertThrowsError(try BluetoothReload.eligible(info, now: 131))
         info = service
         info.kp_eproc.e_ppid = 15
-        XCTAssertNil(BluetoothReload.eligible(info, now: 131))
+        XCTAssertThrowsError(try BluetoothReload.eligible(info, now: 131))
         info = service
         info.kp_eproc.e_ucred.cr_uid = 501
-        XCTAssertNil(BluetoothReload.eligible(info, now: 131))
+        XCTAssertThrowsError(try BluetoothReload.eligible(info, now: 131))
         info = service
         info.kp_proc.p_stat = Int8(SZOMB)
-        XCTAssertNil(BluetoothReload.eligible(info, now: 131))
+        XCTAssertThrowsError(try BluetoothReload.eligible(info, now: 131))
     }
 
     func testReplacementOrMissingProcessIsNeverSelected() throws {
-        let identity = try XCTUnwrap(BluetoothReload.eligible(service, now: 140))
+        let identity = try BluetoothReload.eligible(service, now: 140)
         let changed: [BluetoothReload.Identity?] = [
             nil, .init(pid: 124, seconds: 100, microseconds: 42),
             .init(pid: 123, seconds: 100, microseconds: 43)

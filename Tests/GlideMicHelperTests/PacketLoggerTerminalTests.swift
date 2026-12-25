@@ -15,6 +15,40 @@ final class PacketLoggerTerminalTests: XCTestCase {
         XCTAssertEqual(task.terminationStatus, 0)
     }
 
+    func testReleaseWaitsForActualChildExitBeforeReload() throws {
+        // Stand in for PacketLogger with an idle reader on the same kind of PTY.
+        let lifetime = DiagnosticsLifetime(grace: .seconds(2))
+        let descriptor = lifetime.pipe.fileHandleForReading.fileDescriptor
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/cat")
+        task.standardError = FileHandle.nullDevice
+        let notified = expectation(description: "Reader termination callback")
+        task.terminationHandler = { _ in
+            XCTAssertTrue(lifetime.closedCleanly)
+            notified.fulfill()
+        }
+        let master = try PacketLoggerTerminal.start(task, stopBeforeCleanup: lifetime)
+        defer { close(master) }
+        lifetime.cancel()
+        XCTAssertTrue(MeterWindow.mayActivate(descriptor: descriptor, deadline: .now() + 1))
+        task.terminate()
+        XCTAssertEqual(MeterWindow.waitForEnd(descriptor: descriptor, deadline: .now() + 3), .ready)
+        XCTAssertFalse(task.isRunning)
+        XCTAssertTrue(lifetime.closedCleanly)
+        wait(for: [notified], timeout: 1)
+    }
+
+    func testCancelledSetupCannotLaunchAndFailedLaunchReleasesDiagnostics() {
+        for cancelled in [true, false] {
+            let lifetime = DiagnosticsLifetime()
+            if cancelled { lifetime.cancel() }
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: cancelled ? "/usr/bin/true" : "/missing/glide-reader")
+            XCTAssertThrowsError(try PacketLoggerTerminal.start(task, stopBeforeCleanup: lifetime))
+            XCTAssertTrue(lifetime.closedCleanly)
+        }
+    }
+
     func testStartupNeverForwardsConverterText() {
         var startup = PacketLoggerStartup()
         func send(_ line: String) { startup.consume(Array(line.utf8)[...]) }
