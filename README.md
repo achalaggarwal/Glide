@@ -4,9 +4,9 @@ Use your Siri Remote as a mouse and shortcut controller for your Mac. Glide live
 
 ## Download for macOS
 
-**[Download Glide 0.5.0 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.5.0/Glide-0.5.0-macOS.zip)** · Build 14 · Apple silicon and Intel · macOS 14 or later
+**[Download Glide 0.5.0 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.5.0/Glide-0.5.0-macOS.zip)** · [Install with Homebrew](#homebrew)
 
-This release adds hold-to-talk for the fourth-generation Siri Remote (A3592) and includes the original A1513 microphone preview. The A3592 requires macOS 27.2.1 or later.
+Build 14 runs on Apple silicon and Intel Macs with macOS 14 or later. It adds hold-to-talk for the fourth-generation Siri Remote (A3592) and includes the original A1513 microphone preview. The A3592 requires macOS 27.2.1 or later.
 
 1. Unzip the download, move **Glide.app** to **Applications** and open it.
 2. Choose **Use Controls Only** or [set up the microphone](#microphone-setup).
@@ -17,6 +17,27 @@ This release adds hold-to-talk for the fourth-generation Siri Remote (A3592) and
 The app is ad hoc signed. The optional installer is unsigned. Neither is notarized by Apple. macOS may block Glide on first launch. Review [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445) and only open software you trust.
 
 [Release notes](https://github.com/achalaggarwal/Glide/releases/tag/v0.5.0) · [App SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.0/Glide-0.5.0-macOS.zip.sha256) · [Source ZIP](https://github.com/achalaggarwal/Glide/releases/download/v0.5.0/Glide-0.5.0-source.zip) · [Source SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.0/Glide-0.5.0-source.zip.sha256)
+
+### Homebrew
+
+If you installed Glide manually, quit it and move the old `Glide.app` out of Applications first. Your button mappings stay in your Library.
+
+```sh
+brew tap achalaggarwal/glide https://github.com/achalaggarwal/Glide.git
+brew install --cask achalaggarwal/glide/glide
+```
+
+Open Glide from Applications. Homebrew manages the app. [Microphone support](#microphone-setup) is optional and requires separate administrator approval.
+
+**Upgrade** with `brew upgrade --cask achalaggarwal/glide/glide`. If you use the microphone, open Glide and choose **Microphone → Quit & Update…**.
+
+**Uninstall** with the command below. If you installed microphone support, [remove it in Glide](Microphone/README.md#uninstall-microphone-support) first. Reopen Glide once to clear the microphone settings, then quit it.
+
+```sh
+brew uninstall --cask achalaggarwal/glide/glide
+```
+
+Uninstalling keeps your mappings. Add `--zap` to also remove your Glide mappings and preferences. To remove the tap, run `brew untap achalaggarwal/glide`.
 
 <img src="docs/clickpad.png" width="722" alt="Siri Remote (3rd generation) with the side Siri button, clickpad and button mappings in Glide">
 

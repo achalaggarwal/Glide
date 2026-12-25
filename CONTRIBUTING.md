@@ -62,4 +62,6 @@ The build embeds an administrator-only removal package in the client before sign
 
 Use the versioned `-macOS.zip` and `-source.zip` files in `dist/` and their matching SHA-256 checksums. Review the source, commit metadata and screenshots for personal data before publishing. Use generic sRGB for screenshots to avoid embedding display hardware profiles. Release builds use the default bundle identifier and an ad hoc signature.
 
+Once the release is public, download the published macOS ZIP and compare it with the tested archive. Update `version` and `sha256` in `Casks/glide.rb` together using that ZIP’s SHA-256. The tap follows `main`, so publish the cask update only after the download works. Test the [Homebrew commands](README.md#homebrew) on a clean Mac and verify the app version before uninstalling. Keep microphone installation and removal in Glide so cask upgrades preserve the optional audio components.
+
 The GitHub Actions workflow runs the same verification on macOS. It has read-only repository access and does not publish releases. For a downloadable binary, review [Apple’s Developer ID and notarization guidance](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) before distributing the app.
