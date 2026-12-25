@@ -10,11 +10,12 @@
 #define GLIDE_REMOVAL_TEST 1
 static bool signedCode(const char *, bool, CFStringRef);
 static bool diagnosticsIdle(void);
-static int run(char *, char *, char *);
+static int run(char *, char *, char *, char *);
 #include "RemoveMicrophone.c"
 
 static bool signatures = true, idle = true, loaded = true, receipt = true, failForget = false;
-static int bootouts, forgets;
+static bool failBootout, busyAfterBootout;
+static int bootouts, bootstraps, forgets;
 
 static bool signedCode(const char *path, bool bundle, CFStringRef rule) {
     assert(path && rule);
@@ -24,18 +25,27 @@ static bool signedCode(const char *path, bool bundle, CFStringRef rule) {
     return signatures;
 }
 
-static bool diagnosticsIdle(void) { return idle; }
+static bool diagnosticsIdle(void) { return idle && !(busyAfterBootout && !loaded); }
 
-static int run(char *program, char *action, char *name) {
+static int run(char *program, char *action, char *name, char *path) {
     if (!strcmp(program, "/bin/launchctl")) {
-        assert(!strcmp(name, "system/" SERVICE));
+        if (!strcmp(action, "bootstrap")) {
+            assert(!loaded && !strcmp(name, "system") && path && !strcmp(path, "/" PLIST));
+            assert(validDaemon() && !access(TOOLS "/GlideMicHelper", F_OK));
+            assert(!access(TOOLS CLI, F_OK) && !access(DRIVER, F_OK));
+            ++bootstraps;
+            loaded = true;
+            return 0;
+        }
+        assert(!path && !strcmp(name, "system/" SERVICE));
         if (!strcmp(action, "print")) return loaded ? 0 : 113;
         assert(!strcmp(action, "bootout") && loaded);
-        loaded = false;
         ++bootouts;
+        if (failBootout) return 1;
+        loaded = false;
         return 0;
     }
-    assert(!strcmp(program, "/usr/sbin/pkgutil") && !strcmp(name, SERVICE));
+    assert(!path && !strcmp(program, "/usr/sbin/pkgutil") && !strcmp(name, SERVICE));
     if (!strcmp(action, "--pkg-info")) return receipt ? 0 : 1;
     assert(!strcmp(action, "--forget") && receipt);
     ++forgets;
@@ -66,10 +76,21 @@ int main(void) {
     int cwd = open(".", O_RDONLY | O_DIRECTORY);
     char root[] = "Glide-removal-tests.XXXXXXXX";
     assert(cwd >= 0 && mkdtemp(root) && !chdir(root));
+    // macOS inherits the parent directory's group even under a temporary
+    // checkout. Give this private fixture the group the real checks expect.
+    struct stat info;
+    assert(!stat(".", &info));
+    if (info.st_gid != getegid()) assert(!chown(".", (uid_t)-1, getegid()));
     umask(0022);
     const char *parents[] = {"Library", "Library/LaunchDaemons", "Library/PrivilegedHelperTools",
-        "Library/Audio", "Library/Audio/Plug-Ins", "Library/Audio/Plug-Ins/HAL"};
+        "Library/Audio", "Library/Audio/Plug-Ins", "Library/Audio/Plug-Ins/HAL",
+        "Library/Application Support", "Library/Application Support/Glide",
+        "Library/Application Support/Glide/Microphone", "Applications", "Applications/PacketLogger.app"};
     for (size_t i = 0; i < COUNT(parents); ++i) assert(!mkdir(parents[i], 0755));
+    const char *preserved[] = {"Applications/PacketLogger.app/original",
+        "Library/Application Support/Glide/Microphone/Glide.pkg",
+        "Library/Application Support/Glide/Microphone/Info.plist"};
+    for (size_t i = 0; i < COUNT(preserved); ++i) writeFile(preserved[i], "keep");
     makeTree(TOOLS, tools, COUNT(tools));
     makeTree(DRIVER, driver, COUNT(driver));
     writeFile("unrelated", "must survive");
@@ -104,19 +125,42 @@ int main(void) {
     assert(!symlink("A", TOOLS FRAMEWORK "/Versions/Current"));
     assert(!rename("Library/Audio", "real-audio") && !symlink("../real-audio", "Library/Audio"));
     assert(!removeSupport() && !unlink("Library/Audio") && !rename("real-audio", "Library/Audio"));
-    assert(!bootouts && !forgets);
+    assert(!rename(PLIST, "missing-plist"));
+    assert(!removeSupport() && !rename("missing-plist", PLIST));
+    assert(!rename(TOOLS "/GlideMicHelper", "missing-helper"));
+    assert(!removeSupport() && !rename("missing-helper", TOOLS "/GlideMicHelper"));
+    assert(!bootouts && !bootstraps && !forgets);
 
+    failBootout = true;
+    assert(!removeSupport() && loaded && bootouts == 1 && !bootstraps && !forgets);
+    failBootout = false;
+    bootouts = 0;
+    busyAfterBootout = true;
+    assert(!removeSupport() && loaded && bootouts == 1 && bootstraps == 1 && !forgets);
+    busyAfterBootout = false;
+    bootouts = bootstraps = 0;
     failForget = true;
-    assert(!removeSupport() && bootouts == 1 && forgets == 1);
+    assert(!removeSupport() && loaded && bootouts == 1 && bootstraps == 1 && forgets == 1);
     assert(!access(PLIST, F_OK) && !access(TOOLS CLI, F_OK) && !access(DRIVER, F_OK));
+    bootouts = bootstraps = forgets = 0;
+    loaded = false;
+    assert(!removeSupport() && !loaded && !bootouts && !bootstraps && forgets == 1);
+    loaded = true;
+    forgets = 0;
     failForget = false;
-    assert(removeSupport() && bootouts == 1 && forgets == 2);
+    assert(removeSupport() && !loaded && bootouts == 1 && !bootstraps && forgets == 1);
     assert(access(PLIST, F_OK) && access(TOOLS, F_OK) && access(DRIVER, F_OK));
-    assert(removeSupport() && bootouts == 1 && forgets == 2);
+    assert(removeSupport() && !loaded && bootouts == 1 && !bootstraps && forgets == 1);
     assert(!mkdir(TOOLS, 0755));
     writeFile(TOOLS "/GlideMicHelper", "fixture");
     writeFile(TOOLS "/packetlogger", "legacy");
     assert(removeSupport() && access(TOOLS, F_OK));
+    for (size_t i = 0; i < COUNT(preserved); ++i) {
+        int fd = open(preserved[i], O_RDONLY | O_NOFOLLOW_ANY);
+        char bytes[5];
+        assert(fd >= 0 && read(fd, bytes, sizeof(bytes)) == 4 && !memcmp(bytes, "keep", 4));
+        assert(!close(fd) && !unlink(preserved[i]));
+    }
     assert(!unlink("unrelated"));
     for (size_t i = COUNT(parents); i > 0; --i) assert(!rmdir(parents[i - 1]));
     assert(!fchdir(cwd) && !close(cwd) && !rmdir(root));

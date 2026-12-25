@@ -176,8 +176,8 @@ static bool diagnosticsIdle(void) {
     return idle;
 }
 
-static int run(char *program, char *action, char *name) {
-    char *args[] = {program, action, name, NULL};
+static int run(char *program, char *action, char *name, char *path) {
+    char *args[] = {program, action, name, path, NULL};
     char *env[] = {"PATH=/usr/bin:/bin:/usr/sbin:/sbin", "LC_ALL=C", NULL};
     posix_spawn_file_actions_t files;
     if (posix_spawn_file_actions_init(&files)) return -1;
@@ -192,6 +192,12 @@ static int run(char *program, char *action, char *name) {
 }
 #endif
 
+enum { serviceNotFound = 113 };
+
+static int serviceStatus(void) {
+    return run("/bin/launchctl", "print", "system/" SERVICE, NULL);
+}
+
 typedef struct {
     const char *base;
     const Node *nodes;
@@ -201,6 +207,7 @@ typedef struct {
 } Component;
 
 static bool validate(Component *item, dev_t volume) {
+    item->present = false;
     bool runtime = false, helper = false, legacy = false;
     for (size_t i = 0; i < item->count; ++i) {
         const Node *node = &item->nodes[i];
@@ -266,18 +273,24 @@ static bool removeSupport(void) {
     };
     for (size_t i = 0; i < COUNT(items); ++i) if (!validate(&items[i], volume)) return false;
     if (!diagnosticsIdle()) return false;
-    int receipt = run("/usr/sbin/pkgutil", "--pkg-info", SERVICE);
+    int receipt = run("/usr/sbin/pkgutil", "--pkg-info", SERVICE, NULL);
     if (receipt != 0 && receipt != 1) return false;
-    int loaded = run("/bin/launchctl", "print", "system/" SERVICE);
-    if (loaded != 0 && loaded != 113) return false; // launchctl service not found
+    int status = serviceStatus();
+    if (status != 0 && status != serviceNotFound) return false;
+    bool wasLoaded = status == 0;
+    // A partial, unloaded installation is removable. Never unload a service
+    // whose registration we cannot restore in case staging fails.
+    Component *daemon = &items[0], *helper = &items[1];
+    if (wasLoaded && (!daemon->present || access(TOOLS "/GlideMicHelper", F_OK))) return false;
 
     // Rename whole validated components on the same volume. Never recurse into
     // unknown content. Roll back before deleting anything if staging fails.
     char stage[] = "Library/.GlideMic-remove.XXXXXXXX";
     if (!mkdtemp(stage)) return false;
     size_t moved = 0;
-    if (!loaded && (run("/bin/launchctl", "bootout", "system/" SERVICE) ||
-                    run("/bin/launchctl", "print", "system/" SERVICE) != 113)) goto rollback;
+    bool restored = true;
+    if (wasLoaded && (run("/bin/launchctl", "bootout", "system/" SERVICE, NULL) ||
+                      serviceStatus() != serviceNotFound)) goto rollback;
     if (!diagnosticsIdle()) goto rollback;
     for (; moved < COUNT(items); ++moved) {
         Component *item = &items[moved];
@@ -285,7 +298,7 @@ static bool removeSupport(void) {
         if (!join(item->staged, stage, strrchr(item->base, '/')) ||
             renamex_np(item->base, item->staged, RENAME_EXCL)) goto rollback;
     }
-    if (!receipt && run("/usr/sbin/pkgutil", "--forget", SERVICE)) goto rollback;
+    if (!receipt && run("/usr/sbin/pkgutil", "--forget", SERVICE, NULL)) goto rollback;
     for (size_t i = 0; i < COUNT(items); ++i) {
         Component *item = &items[i];
         if (!item->present) continue;
@@ -301,10 +314,24 @@ static bool removeSupport(void) {
 rollback:
     while (moved) {
         Component *item = &items[--moved];
-        if (item->present && renamex_np(item->staged, item->base, RENAME_EXCL))
+        if (item->present && renamex_np(item->staged, item->base, RENAME_EXCL)) {
+            restored = false;
             fprintf(stderr, "Could not restore %s from %s.\n", item->base, stage);
+        }
     }
     (void)rmdir(stage);
+    if (wasLoaded) {
+        // A failed bootout can leave the original registration intact.
+        // Recheck the restored definition and code before asking launchd.
+        status = serviceStatus();
+        if (status == serviceNotFound && restored &&
+            validate(daemon, volume) && daemon->present && validate(helper, volume) &&
+            !access(TOOLS "/GlideMicHelper", F_OK) &&
+            !run("/bin/launchctl", "bootstrap", "system", "/" PLIST)) {
+            status = serviceStatus();
+        }
+        if (status != 0) fprintf(stderr, "Could not confirm the Glide microphone helper is registered. Reinstall microphone support.\n");
+    }
     return false;
 }
 
