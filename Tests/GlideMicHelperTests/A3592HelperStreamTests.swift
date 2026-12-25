@@ -108,7 +108,7 @@ final class A3592HelperStreamTests: XCTestCase {
 
     private func row(_ body: [UInt8], mac: String = "02:AA:BB:CC:DD:01", link: UInt16 = 0x042,
                      boundary: UInt8 = 2, length: UInt8? = nil, direction: String = "RECV") -> Data {
-        let acl = [UInt8(truncatingIfNeeded: link), UInt8(link >> 8) | (boundary << 4),
+        let acl: [UInt8] = [UInt8(truncatingIfNeeded: link), UInt8(link >> 8) | (boundary << 4),
                    length ?? UInt8(body.count), 0] + body
         let hex = acl.map { String(format: "%02X", $0) }.joined(separator: " ")
         let handle = String(format: "0x%04X", link)
