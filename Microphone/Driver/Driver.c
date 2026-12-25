@@ -5,6 +5,12 @@
 #include <stdatomic.h>
 #include <string.h>
 
+// Older AudioServerPlugIn headers declare these same callbacks without
+// the nonblocking annotation. Keep the SDK's checks wherever available.
+#ifndef CA_REALTIME_API
+#define CA_REALTIME_API
+#endif
+
 static AudioServerPlugInHostRef host;
 static AudioServerPlugInDriverInterface interface;
 static AudioServerPlugInDriverInterface *instance = &interface;

@@ -2,7 +2,7 @@
 
 Use your Siri Remote as a mouse and shortcut controller for your Mac. Glide lives in the menu bar. You can map each button globally or per app, assign different actions to a press and a hold, and use the touch surface for pointing, scrolling or swiping.
 
-**Glide 0.4.0, build 10** offers [microphone setup](#original-siri-remote-microphone) on first launch for the original Siri Remote (A1513). If an earlier build says **Waiting for Core Audio**, quit Glide, replace it with this download and update the helper when prompted.
+The **Glide 0.4.0, build 10** download offers [microphone setup](#original-siri-remote-microphone) for the original Siri Remote (A1513). For the [A3592 microphone](#fourth-generation-siri-remote-microphone-a3592), [build Glide from source](#build-from-source).
 
 ## Download for macOS
 
@@ -22,12 +22,22 @@ This build is ad hoc signed and has not been notarized by Apple. macOS may block
 | Siri Remote (1st generation) | A1962, white ring around Menu | Recognized by Glide. Hardware validation welcome |
 | Siri Remote (2nd generation) | A2540, Lightning | Pairing and button input confirmed |
 | Siri Remote (3rd generation) | A2854, USB-C | Experimental |
-| Siri Remote (4th generation) | A3592, USB-C and Find My | Experimental. Requires macOS 27.2.1 or later |
+| Siri Remote (4th generation) | A3592, USB-C and Find My | Pairing, buttons, pointer, ring scrolling and two-finger scrolling tested on macOS 27.3. Requires macOS 27.2.1 or later |
 | Apple Remote | Infrared models | Unsupported |
 
-Glide matches the five Bluetooth product IDs in the macOS 27.3 Apple Bluetooth Remote driver. Tests simulate clickpad input. The A3592 match to `0x0316` is inferred from the driver. See [Apple’s identification guide](https://support.apple.com/en-us/103233) and [Remote Buddy’s macOS support table](https://www.iospirit.com/products/remotebuddy/hardware/apple-siri-remote/).
+Glide matches the five Bluetooth product IDs in the macOS 27.3 Apple Bluetooth Remote driver. On Apple silicon running macOS 27.3, Glide identified a physical A3592 as `0x0316` in both the pairing broadcast and the connected HID button interface. See [Apple’s identification guide](https://support.apple.com/en-us/103233) and [Remote Buddy’s macOS support table](https://www.iospirit.com/products/remotebuddy/hardware/apple-siri-remote/).
 
 Glide works with one remote at a time and targets macOS 14 or later. For either 1st-generation model on macOS 15, use 15.4 or later for driver support. The [trackpad and battery indicator](#private-macos-interfaces) depend on undocumented macOS interfaces. The Siri button is remappable on all five models. Ordinary remote controls work without installing any audio components.
+
+## Fourth-generation Siri Remote microphone (A3592)
+
+**Hold-to-talk verified on Apple silicon with macOS 27.3.** In build 13, a separate Core Audio client received audio through **Glide Microphone** during a normal Siri hold and confirmed silence after release. The assigned shortcut also fired. In build 12, **Test with Reload…** produced 351 decoded Opus frames (7.02 seconds). The Bluetooth service stayed running and the temporary diagnostic preference was absent after testing. No Bluetooth reset or Apple logging profile was used.
+
+The [microphone setup](Microphone/README.md) uses one on-demand helper, PacketLogger command and virtual device for the A1513 and A3592. Each model has its own opt-in and decoder. On this Mac, ordinary HID callbacks yielded no speech and the shared reader reported **No PacketLogger output** without a reload. Build 13 adds a separate **Reload Bluetooth settings on hold** switch for the A3592. Each enabled hold can interrupt Bluetooth devices and expose other devices’ traffic.
+
+[SiriRemoteForge’s microphone notes](https://github.com/HOLODATA-COM/SiriRemoteForge/blob/main/mic/README.md) describe Opus on A2854. The [input handler](https://github.com/HOLODATA-COM/SiriRemoteForge/blob/main/app/RemoteInputHandler.swift) also requests input on Siri down. Glide limits this experimental request to the paired A3592’s matching microphone collection and waits up to ten seconds for the first frame while Siri remains down. It never opens a trace file or selects a built-in microphone.
+
+The decoder accepts frames compatible with the [third-generation Opus format](https://github.com/azais-corentin/siri-remote#protocol-notes). An offline test sends mixed synthetic A1513 and A3592 packets through one Apple converter and checks that each parser selects its own frames.
 
 ## Original Siri Remote microphone
 
@@ -35,12 +45,12 @@ The black **A1513** has a glass touch surface and no white ring around Menu. Hol
 
 **Experimental and off by default.** A hold uses system-wide Bluetooth diagnostics. Other Bluetooth traffic may be visible and devices may disconnect. Live audio and diagnostics cleanup with the revised helper remain unverified.
 
-1. Start on first launch or open **Microphone** later. If prompted, download Apple’s [Additional Tools for Xcode](https://developer.apple.com/download/all/?q=Additional%20Tools%20for%20Xcode) and open the disk image. Keep it mounted through setup. Glide needs PacketLogger from this image. No logging profile is required.
+1. Start on first launch or open **Microphone** later. If prompted, download Apple’s [Additional Tools for Xcode](https://developer.apple.com/download/all/?q=Additional%20Tools%20for%20Xcode) and open the disk image. Keep it mounted through setup. Glide needs PacketLogger from this image. Setup does not download or install a logging profile.
 2. Click **Quit & Install…**. Approve the audio helper and virtual microphone with a Mac administrator account. Reopen Glide from Applications.
 3. If the input is missing, Glide offers **Restart Audio**. It briefly interrupts calls, recordings and playback. Choose **Later** to wait for your next normal Mac restart.
 4. Connect the A1513. Enable **Microphone → Unmute while holding Siri** and select **Glide Microphone** in the receiving app.
 
-See [setup, privacy and removal](Microphone/README.md) for details.
+To remove the helper, private PacketLogger copy and virtual driver, choose **Microphone → Uninstall…**. See [setup, privacy and removal](Microphone/README.md).
 
 ## Build from source
 
@@ -147,7 +157,7 @@ Glide has no account, network client or analytics. **Find Remote** filters Bluet
 
 Glide requests the standard product ID and battery level so macOS can handle pairing. It does not save Bluetooth identifiers or read system logs. It saves mappings as plain text in `~/Library/Application Support/Glide/settings.json`. Avoid storing credentials there. If the file cannot be read, Glide disables saving to preserve it.
 
-[Microphone setup](Microphone/README.md) installs a local privileged helper and virtual audio driver. Glide does not save recordings. Apps listening to Glide Microphone can hear you during a hold.
+[Remote microphone setup](Microphone/README.md) installs a local privileged helper and virtual audio driver. Glide does not save recordings. Apps listening to Glide Microphone can hear you during a hold.
 
 Glide runs outside the App Sandbox. Mapped commands execute as your user through `/bin/zsh -c` from your home folder. Commands, URLs, apps and Shortcuts can access files or the network. Review any shared mappings before using them.
 
@@ -155,7 +165,7 @@ Glide runs outside the App Sandbox. Mapped commands execute as your user through
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for tests, signing, hardware checks and source packaging. Hardware references include [VoiceRemote](https://github.com/ljanicijevic/voiceremote), [RemoMouse](https://github.com/kefrulz/RemoMouse), [A1962 notes](https://github.com/Arvinwun/apple-tv-remote-a1962-mac), [3rd-generation button masks](https://github.com/Yanndroid/SiriRemote-Linux/blob/gen-3/remote/remote.py) and [A2540 hardware observations](https://github.com/HOLODATA-COM/SiriRemoteForge/pull/3).
 
-Pairing references include [Amity’s model identifiers](https://github.com/retsyx/amity/blob/main/pair_tool.py), [Siri Remote pairing advertisements](https://github.com/azais-corentin/siri-remote/blob/main/src/scan.rs) and [Siri Remote Control’s Bluetooth flow](https://github.com/adriel/siri-remote-control/blob/master/Sources/RemoteControl/Services/BluetoothPairing.swift). The 4th-generation broadcast format is inferred and awaits physical verification.
+Pairing references include [Amity’s model identifiers](https://github.com/retsyx/amity/blob/main/pair_tool.py), [Siri Remote pairing advertisements](https://github.com/azais-corentin/siri-remote/blob/main/src/scan.rs) and [Siri Remote Control’s Bluetooth flow](https://github.com/adriel/siri-remote-control/blob/master/Sources/RemoteControl/Services/BluetoothPairing.swift).
 
 Glide links [CSpeex](https://github.com/sbooth/CSpeex) under the [Speex license](Resources/Speex-LICENSE.txt). See the [A1513 protocol notes](https://github.com/The1TrueJoe/siri-remote/blob/main/docs/siri-remote-gen1-findings.md) for background.
 

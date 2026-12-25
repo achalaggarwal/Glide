@@ -1,0 +1,65 @@
+import Darwin
+import Foundation
+
+/// PacketLogger's live CLI expects a terminal. Keep its input open and its
+/// output line-buffered without a shell, a transcript or a second process.
+enum PacketLoggerTerminal {
+    // Use the address column for every model. A resolved name cannot identify
+    // the remote. The first-generation parser only needs direction and bytes.
+    static let arguments = ["convert", "-s", "-f", "ahdr"]
+
+    /// The caller owns the master until its reader is cancelled. Both the
+    /// production reader and the offline fixture tests launch through here.
+    static func start(_ task: Process) throws -> Int32 {
+        var master: Int32 = -1, slave: Int32 = -1
+        guard openpty(&master, &slave, nil, nil, nil) == 0 else { throw POSIXError(.ENXIO) }
+        let terminal = FileHandle(fileDescriptor: slave, closeOnDealloc: true)
+        defer { try? terminal.close() }
+        do {
+            guard fcntl(master, F_SETFD, FD_CLOEXEC) == 0,
+                  fcntl(master, F_SETFL, O_NONBLOCK) == 0 else { throw POSIXError(.EIO) }
+            task.standardInput = terminal
+            task.standardOutput = terminal
+            task.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C"]
+            task.currentDirectoryURL = URL(fileURLWithPath: "/")
+            try task.run()
+            return master
+        } catch {
+            close(master)
+            throw error
+        }
+    }
+}
+
+/// Classify only the converter's own startup errors. Never log a line or
+/// forward its contents to Glide. Standard error cannot reach either decoder.
+struct PacketLoggerStartup {
+    private var partial: [UInt8] = []
+    private(set) var message = "No PacketLogger output"
+
+    mutating func consume(_ bytes: ArraySlice<UInt8>) {
+        for byte in bytes {
+            if byte == 10 || byte == 13 {
+                classify()
+                partial.removeAll(keepingCapacity: true)
+            } else if partial.count < 512 {
+                partial.append(byte)
+            }
+        }
+        classify()
+    }
+
+    private mutating func classify() {
+        guard !partial.isEmpty else { return }
+        let line = String(decoding: partial, as: UTF8.self).lowercased()
+        if line.contains("profile required") || line.contains("requires a profile") {
+            message = "PacketLogger requires a profile"
+        } else if message == "No PacketLogger output" {
+            if ["permission denied", "not permitted", "not authorized", "access denied"].contains(where: line.contains) {
+                message = "PacketLogger access denied"
+            } else if line.contains("disconnected from") {
+                message = "PacketLogger disconnected"
+            }
+        }
+    }
+}

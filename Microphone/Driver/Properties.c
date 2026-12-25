@@ -79,8 +79,10 @@ static OSStatus deviceProperty(const Address *address, Reply *reply) {
         case kAudioDevicePropertyLatency:
         case kAudioDevicePropertySafetyOffset:
         case kAudioDevicePropertyDeviceCanBeDefaultSystemDevice:
-        case kAudioDevicePropertyWantsControlsRestored:
-        case kAudioDevicePropertyWantsStreamFormatsRestored: return number(reply, 0);
+        // The macOS 15 SDK lacks the names for these Core Audio selectors.
+        case 'resc': // kAudioDevicePropertyWantsControlsRestored
+        case 'resf': // kAudioDevicePropertyWantsStreamFormatsRestored
+            return number(reply, 0);
         case kAudioDevicePropertyDeviceIsAlive:
         case kAudioDevicePropertyClockIsStable: return number(reply, 1);
         case kAudioDevicePropertyDeviceIsRunning: return number(reply, isRunning());

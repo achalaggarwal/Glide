@@ -7,13 +7,19 @@ import OSLog
 /// configured for diagnostics. Never replace another writer's settings.
 struct MeterDiagnostics {
     enum Result: UInt8 {
-        case ready, busy, unavailable, cleanupFailed, expired
+        case ready, busy, unavailable, cleanupFailed, expired, reloadUnavailable
+        case serviceMissing, unsafeState, unverifiedService, unsupported
 
         var message: String {
             switch self {
             case .busy: return "Bluetooth diagnostics in use"
             case .cleanupFailed: return "Check Bluetooth diagnostic settings"
             case .expired: return "One-minute hold limit reached"
+            case .reloadUnavailable: return "Bluetooth reload unavailable"
+            case .serviceMissing: return "Bluetooth service not identified"
+            case .unsafeState: return "Bluetooth service not ready"
+            case .unverifiedService: return "Bluetooth identity unverified"
+            case .unsupported: return "Guarded reload unsupported"
             default: return "Bluetooth diagnostics unavailable"
             }
         }
@@ -26,21 +32,49 @@ struct MeterDiagnostics {
     let read: () -> [String: Any]?
     let write: ([String: Bool]?) -> Bool
 
-    func run(whileHeld: () -> Result) -> Result {
+    func run(pin: (() throws -> BluetoothReload?)? = nil, mayActivate: () -> Bool = { true },
+             whileHeld: () -> Result) -> Result {
         guard let initial = read() else { return .unavailable }
         guard initial.isEmpty else { return .busy }
+        let target: BluetoothReload?
+        do { target = try pin?() }
+        catch BluetoothReload.Refusal.service { return .serviceMissing }
+        catch BluetoothReload.Refusal.state { return .unsafeState }
+        catch BluetoothReload.Refusal.identity { return .unverifiedService }
+        catch BluetoothReload.Refusal.unsupported { return .unsupported }
+        catch { return .reloadUnavailable }
+        if pin != nil && target == nil { return .reloadUnavailable }
+        // Signature and process checks can take time. A different writer
+        // may have claimed the diagnostics preference in the meantime.
+        if target != nil {
+            guard let current = read() else { return .unavailable }
+            guard current.isEmpty else { return .busy }
+        }
 
+        // The client can release or disconnect while the service is verified.
+        guard mayActivate() else { return .unavailable }
         // Even a failed synchronization may have written the preference.
         let applied = write(Self.live)
+        let readback = read()
         var result = Result.unavailable
-        if applied, let state = read(), state.count == 1, ownsSetting(in: state) {
-            result = whileHeld()
+        var refreshOnExit = false
+        if applied, let state = readback, state.count == 1, ownsSetting(in: state), mayActivate() {
+            if let target {
+                refreshOnExit = target.reload()
+                result = refreshOnExit ? whileHeld() : .reloadUnavailable
+            } else {
+                result = whileHeld()
+            }
         }
         guard let state = read() else { return .cleanupFailed }
         if state[Self.key] != nil {
+            // If our value was already absent or replaced on readback, a
+            // matching key that appears later may belong to another writer.
+            if let readback, !ownsSetting(in: readback) { return .cleanupFailed }
             guard ownsSetting(in: state), write(nil) else { return .cleanupFailed }
         }
         guard let final = read(), final[Self.key] == nil else { return .cleanupFailed }
+        if refreshOnExit && (!final.isEmpty || target?.reload() != true) { return .cleanupFailed }
         return result
     }
 
@@ -65,9 +99,7 @@ struct MeterDiagnostics {
             guard CFPreferencesSynchronize(domain, user, host) else { return nil }
             return CFPreferencesCopyMultiple(nil, domain, user, host) as? [String: Any]
         }, write: { value in
-            // Only synchronize the preference. Never signal bluetoothd.
-            // A replacement daemon can exit before it installs signal handlers.
-            // If macOS ignores the change, let the audio request time out.
+            // The optional refresh is separate and requires verified readback.
             CFPreferencesSetValue(key as CFString, value as CFDictionary?, domain, user, host)
             return CFPreferencesSynchronize(domain, user, host)
         })
@@ -79,14 +111,17 @@ struct MeterDiagnostics {
 /// No packet data, user-supplied arguments or paths cross these pipes.
 final class MeterWindow {
     static let argument = "--meter-window"
+    static let reloadArgument = "--meter-window-reload"
     private let task = Process()
-    private let lifetime = Pipe()
+    private let lifetime: Pipe
     private let status = Pipe()
     private var running = false
 
-    func start(onEnd: @escaping (String) -> Void) -> String? {
+    init(lifetime: Pipe) { self.lifetime = lifetime }
+
+    func start(reloadBluetooth: Bool, onEnd: @escaping (String) -> Void) -> String? {
         task.executableURL = URL(fileURLWithPath: MicrophoneIPC.directory + "/GlideMicHelper")
-        task.arguments = [Self.argument]
+        task.arguments = [reloadBluetooth ? Self.reloadArgument : Self.argument]
         task.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C"]
         task.currentDirectoryURL = URL(fileURLWithPath: "/")
         task.standardInput = lifetime
@@ -109,28 +144,39 @@ final class MeterWindow {
         return result == .ready ? nil : result.message
     }
 
-    func stop() {
-        guard running else { return }
+    @discardableResult
+    func stop() -> Bool {
+        guard running else { return true }
         running = false
         try? lifetime.fileHandleForWriting.close()
         // Serialize cleanup before accepting another Siri press.
         task.waitUntilExit()
-        if task.terminationStatus == Int32(MeterDiagnostics.Result.cleanupFailed.rawValue) {
+        if task.terminationReason != .exit ||
+            MeterDiagnostics.Result(rawValue: UInt8(clamping: task.terminationStatus)) == nil ||
+            task.terminationStatus == Int32(MeterDiagnostics.Result.cleanupFailed.rawValue) {
             Logger(subsystem: MicrophoneIPC.service, category: "Meter").error("Bluetooth diagnostic cleanup failed")
+            return false
         }
+        return true
     }
 
     deinit { stop() }
 
-    static func runChild() -> Never {
+    static func runChild(reloadBluetooth: Bool) -> Never {
         // A fixed, root-only child of this helper. Do not run interactively.
         var info = stat()
+        // If the parent dies while we announce readiness, write must return
+        // an error so the child can still remove the temporary preference.
         guard getppid() > 1, fstat(STDIN_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO,
-              fstat(STDOUT_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO else { exit(1) }
-        _ = fcntl(STDOUT_FILENO, F_SETNOSIGPIPE, 1)
+              fstat(STDOUT_FILENO, &info) == 0, info.st_mode & S_IFMT == S_IFIFO,
+              fcntl(STDOUT_FILENO, F_SETNOSIGPIPE, 1) == 0 else {
+            exit(Int32(MeterDiagnostics.Result.unavailable.rawValue))
+        }
         let deadline = DispatchTime.now() + 59
         var announced = false
-        let result = MeterDiagnostics.system.run {
+        let result = MeterDiagnostics.system.run(pin: reloadBluetooth ? BluetoothReload.pin : nil, mayActivate: {
+            mayActivate(descriptor: STDIN_FILENO, deadline: deadline)
+        }) {
             var byte = MeterDiagnostics.Result.ready.rawValue
             announced = true
             guard write(STDOUT_FILENO, &byte, 1) == 1 else { return .unavailable }
@@ -141,6 +187,11 @@ final class MeterWindow {
             _ = write(STDOUT_FILENO, &byte, 1)
         }
         exit(Int32(result.rawValue))
+    }
+
+    static func mayActivate(descriptor: Int32, deadline: DispatchTime) -> Bool {
+        var input = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+        return deadline > .now() && poll(&input, 1, 0) == 0
     }
 
     static func waitForEnd(descriptor: Int32, deadline: DispatchTime) -> MeterDiagnostics.Result {

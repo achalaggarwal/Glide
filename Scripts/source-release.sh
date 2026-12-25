@@ -81,6 +81,18 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
         codesign --verify --strict --all-architectures "$item"
     done
     test ! -e "$installed/Contents/Resources/Glide.pkg"
+    remover="Contents/Resources/Uninstall Glide Microphone.pkg"
+    cmp "Glide.app/$remover" "$installed/$remover"
+    pkgutil --expand-full "$installed/$remover" removal
+    test ! -e removal/Removal.pkg/Payload
+    codesign --verify --strict --all-architectures removal/Removal.pkg/Scripts/RemoveMicrophone
+    cache="verified/GlideSetup.pkg/Payload/Glide/Microphone"
+    test "$(shasum -a 256 "$cache/Glide.pkg" | awk '{print $1}')" = \
+         "$(plutil -extract SHA256 raw "$cache/Info.plist")"
+    pkgutil --expand-full "$cache/Glide.pkg" reinstall
+    test ! -e reinstall/GlideSetup.pkg
+    diff -r verified/GlideAudio.pkg/Payload reinstall/GlideAudio.pkg/Payload
+    diff -r verified/GlideAudio.pkg/Scripts reinstall/GlideAudio.pkg/Scripts
     for field in CFBundleVersion CFBundleShortVersionString CFBundleIdentifier; do
         test "$(plutil -extract "$field" raw "$installed/Contents/Info.plist")" = \
              "$(plutil -extract "$field" raw Glide.app/Contents/Info.plist)"
@@ -90,6 +102,7 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
         expected="$(plutil -extract "ProgramArguments.$index" raw "$plist")"
         signer="$(codesign -d --arch "$arch" --verbose=4 "$installed" 2>&1 | awk -F= '$1 == "CDHash" {print $2}')"
         test -n "$signer" && test "$signer" = "$expected" || exit 1
+        test "$signer" = "$(plutil -extract "ClientHashes.$((index - 1))" raw "$cache/Info.plist")"
         index=$((index + 1))
     done
     if LC_ALL=C grep -arEl '/Users/|/private/(tmp|var/folders)/|/\.build/' verified; then

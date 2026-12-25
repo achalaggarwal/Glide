@@ -12,6 +12,22 @@ final class RemotePairingTests: XCTestCase {
     // Second-generation manufacturer record with an invented address.
     private let advertisement = Data([0x4C, 0, 7, 13, 2, 0x14, 3, 2, 0, 1, 2, 3, 4, 5, 81, 82, 83])
 
+    func testFourthGenerationPairingMatchesBluetoothButtonInterface() throws {
+        // Synthetic pairing data with the A3592 product ID observed on macOS 27.3.
+        var record = advertisement
+        record[5] = 0x16
+        let id = UUID()
+        var scan = RemotePairing.Scan()
+        _ = scan.observe(id: id, data: record, connectable: true, at: .now)
+        let expected = try XCTUnwrap(scan.select(id, at: .now)?.advertisement.model)
+        XCTAssertEqual(expected, .a3592)
+        let product = try XCTUnwrap(RemoteReader.buttonProduct(vendor: 0x004C, product: 0x0316,
+                                                              page: 12, usage: 1, transport: "Bluetooth Low Energy"))
+        let remote = try XCTUnwrap(RemoteModel(rawValue: product))
+        XCTAssertEqual(Buttons(remote: remote, expected: expected, hasError: false), .connected)
+        XCTAssertEqual(Buttons(remote: .a2854, expected: expected, hasError: false), .other(.a2854))
+    }
+
     func testAppleTVGuideWaitsFromReleaseThenRequiresFindRemote() {
         let start = Date(timeIntervalSinceReferenceDate: 100)
         let release = start.addingTimeInterval(30)

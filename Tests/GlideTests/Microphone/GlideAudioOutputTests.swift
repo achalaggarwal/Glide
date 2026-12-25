@@ -2,6 +2,7 @@ import AudioToolbox
 import MicBuffer
 import XCTest
 @testable import Glide
+@testable import GlideMicHelper
 
 /// Exercise the production render callback against synthetic PCM. The test
 /// endpoint never opens an audio device or changes a system setting.
@@ -30,6 +31,35 @@ final class GlideAudioOutputTests: XCTestCase {
     }
 
     private let endpoint = Endpoint()
+
+    func testOpusToneReachesVirtualInputAndReleaseSilencesQueuedAudio() throws {
+        let stream = try XCTUnwrap(RemoteVoiceStream(.virtualInput, remote: .a3592) {
+            GlideAudioOutput(endpoint: endpoint)
+        })
+        // Synthetic 400 Hz tone, 20 ms of 16 kHz mono Opus in a 60-byte test packet.
+        let packet = try XCTUnwrap(Data(base64Encoded:
+            "uH9cROMHHTId7f3G4pz9eNltBDM8k+oXgERkQF+T/hXtlI54EDBbJw4dIDk9hEb1lDUABiXAT0ngwXc9"))
+        var parser = try XCTUnwrap(A3592HelperStream(address: "02:AA:BB:CC:DD:01", soleRemote: true))
+        var accepted = 0
+        for sequence: UInt8 in 0..<4 {
+            var notification: [UInt8] = [0x42, 0x20, 106, 0, 102, 0, 4, 0, 0x1B, 0x35, 0, 0, 0, sequence, 0, 60]
+            notification += packet
+            notification += Array(repeating: 0, count: 34)
+            let hex = notification.map { String(format: "%02X", $0) }.joined(separator: " ")
+            let row = "Oct 09 08:53:21.000  00:00:00:00:00:00  0x0042  RECV  \(hex)\r\n"
+            parser.consume(Data(row.utf8)) { frame in
+                guard case .level = stream.process(frame.opus) else { return XCTFail("Missing A3592 level") }
+                accepted += 1
+            }
+        }
+        XCTAssertEqual(accepted, 2)
+        let frame = try render(960)
+        XCTAssertTrue(frame.contains { abs($0) > 0.01 })
+        stream.mute()
+        XCTAssertEqual(try render(960, silent: true), [Float](repeating: 0, count: 960))
+        stream.stop()
+        XCTAssertEqual(endpoint.calls, ["start", "open", "closed", "stop"])
+    }
 
     func testDecodedVoiceFeedsVirtualInputAndWaveformAndMutesOnRelease() throws {
         let stream = try XCTUnwrap(RemoteVoiceStream(.virtualInput) { GlideAudioOutput(endpoint: endpoint) })

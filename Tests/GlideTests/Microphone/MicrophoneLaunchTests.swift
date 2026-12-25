@@ -1,4 +1,5 @@
 import XCTest
+import GlideCore
 @testable import Glide
 
 final class MicrophoneLaunchTests: XCTestCase {
@@ -20,6 +21,30 @@ final class MicrophoneLaunchTests: XCTestCase {
             XCTAssertEqual(MicrophoneLaunch.consume(defaults: prefs, bundled: bundled), .resume)
             XCTAssertEqual(MicrophoneLaunch.consume(defaults: prefs, bundled: bundled), .controls)
         }
+    }
+
+    func testRemovalOnlyClearsMicChoicesAfterComponentsAreGone() throws {
+        let name = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { prefs.removePersistentDomain(forName: name) }
+        var config = Configuration()
+        config.setMicrophoneEnabled(true, for: .a1513)
+        config.setMicrophoneEnabled(true, for: .a3592)
+        config.assign(Assignment(.key(KeyChord(61))), to: .siri, app: "notes")
+        let original = config
+        MicrophoneLaunch.installerOpened(action: .uninstall, defaults: prefs)
+        let pending = MicrophoneLaunch.consume(defaults: prefs, bundled: false)
+        XCTAssertEqual(pending, .removal)
+        XCTAssertEqual(pending.section, .microphone)
+        pending.reconcile(&config, componentsPresent: true)
+        XCTAssertEqual(config, original)
+        MicrophoneLaunch.resume.reconcile(&config, componentsPresent: false)
+        XCTAssertEqual(config, original)
+        pending.reconcile(&config, componentsPresent: false)
+        XCTAssertFalse(config.microphoneEnabled(for: .a1513))
+        XCTAssertFalse(config.microphoneEnabled(for: .a3592))
+        XCTAssertEqual(config.mappings, original.mappings)
+        XCTAssertEqual(MicrophoneLaunch.consume(defaults: prefs, bundled: true), .controls)
     }
 
     @MainActor

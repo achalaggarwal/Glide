@@ -96,6 +96,25 @@ public struct Configuration: Equatable, Codable {
         get { a1513AudioOptIn }
         set { a1513AudioOptIn = newValue }
     }
+    // Diagnostics require a separate opt-in for each model.
+    public var a3592AudioOptIn: Bool?
+
+    public func microphoneEnabled(for remote: RemoteModel?) -> Bool {
+        switch remote {
+        case .a1513: a1513AudioOptIn == true
+        case .a3592: a3592AudioOptIn == true
+        default: false
+        }
+    }
+
+    public mutating func setMicrophoneEnabled(_ enabled: Bool, for remote: RemoteModel) {
+        switch remote {
+        case .a1513: a1513AudioOptIn = enabled
+        case .a3592: a3592AudioOptIn = enabled
+        default: break
+        }
+    }
+
     public var holdSeconds = 0.4
     // The empty key is the global profile. An absent entry inherits the global action.
     public private(set) var mappings: [String: [String: Assignment]] = [:]

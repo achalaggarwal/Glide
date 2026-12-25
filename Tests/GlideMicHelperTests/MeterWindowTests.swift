@@ -41,6 +41,124 @@ final class MeterWindowTests: XCTestCase {
         }
     }
 
+    private var target: BluetoothReload {
+        let original = BluetoothReload.Identity(pid: 123, seconds: 10, microseconds: 3)
+        return BluetoothReload(original: original, current: { original }) {
+            self.events.append("reload")
+            return true
+        }
+    }
+
+    func testReloadIsOptInAndBoundToOneHoldIncludingTimeout() {
+        for outcome in [MeterDiagnostics.Result.ready, .expired, .unavailable] {
+            events = []
+            let result = window.run(pin: { self.events.append("pin"); return self.target }) {
+                events.append("hold")
+                return outcome
+            }
+            XCTAssertEqual(result, outcome)
+            XCTAssertEqual(events, ["pin", "set", "reload", "hold", "remove", "reload"])
+            XCTAssertTrue(settings.isEmpty)
+        }
+    }
+
+    func testBusyOrUnverifiedServiceLeavesSettingsAlone() {
+        settings["Other"] = true
+        XCTAssertEqual(window.run(pin: { XCTFail("Unexpected lookup"); return nil }) { .ready }, .busy)
+        settings = [:]
+        XCTAssertEqual(window.run(pin: { nil }) { XCTFail("Unexpected hold"); return .ready }, .reloadUnavailable)
+        XCTAssertTrue(events.isEmpty)
+    }
+
+    func testGuardRefusalsAreDistinctAndNeverWriteDiagnostics() {
+        let cases: [(BluetoothReload.Refusal, MeterDiagnostics.Result)] = [
+            (.service, .serviceMissing), (.state, .unsafeState),
+            (.identity, .unverifiedService), (.unsupported, .unsupported)
+        ]
+        for (failure, expected) in cases {
+            XCTAssertEqual(window.run(pin: { throw failure }) { XCTFail(); return .ready }, expected)
+        }
+        XCTAssertTrue(events.isEmpty)
+        XCTAssertTrue(settings.isEmpty)
+    }
+
+    func testNeverOverwritesChangesDuringServiceVerification() {
+        XCTAssertEqual(window.run(pin: {
+            self.settings["Other"] = true
+            return self.target
+        }) { XCTFail("Unexpected hold"); return .ready }, .busy)
+        XCTAssertEqual(settings["Other"] as? Bool, true)
+        XCTAssertTrue(events.isEmpty)
+    }
+
+    func testFailedReloadRollsBackWithoutRetry() {
+        let original = target.original
+        let unavailable = BluetoothReload(original: original, current: { original }) {
+            self.events.append("denied")
+            return false
+        }
+        XCTAssertEqual(window.run(pin: { unavailable }) { XCTFail("Must refuse"); return .ready }, .reloadUnavailable)
+        XCTAssertTrue(settings.isEmpty)
+        XCTAssertEqual(events, ["set", "denied", "remove"])
+    }
+
+    func testReleaseDuringServiceVerificationPreventsWriteAndReload() throws {
+        let client = MicrophoneClient(uid: 501) { 501 }
+        XCTAssertTrue(client.claim(.hold))
+        let pipe = try XCTUnwrap(client.beginDiagnostics())
+        XCTAssertNil(client.beginDiagnostics())
+        let descriptor = pipe.fileHandleForReading.fileDescriptor
+        let deadline = DispatchTime.now() + 1
+        XCTAssertTrue(MeterWindow.mayActivate(descriptor: descriptor, deadline: deadline))
+        XCTAssertFalse(MeterWindow.mayActivate(descriptor: descriptor, deadline: .now()))
+        let result = window.run(pin: {
+            client.close()
+            return self.target
+        }, mayActivate: {
+            MeterWindow.mayActivate(descriptor: descriptor, deadline: deadline)
+        }) { XCTFail("Unexpected hold"); return .ready }
+        XCTAssertEqual(result, .unavailable)
+        XCTAssertNil(client.beginDiagnostics())
+        XCTAssertTrue(events.isEmpty)
+    }
+
+    func testReleaseDuringSyncRemovesPreferenceWithoutReload() {
+        let result = window.run(pin: { self.target }, mayActivate: { self.settings.isEmpty }) {
+            XCTFail("Unexpected hold")
+            return .ready
+        }
+        XCTAssertEqual(result, .unavailable)
+        XCTAssertEqual(events, ["set", "remove"])
+        XCTAssertTrue(settings.isEmpty)
+    }
+
+    func testNeverReloadReplacementOnCleanup() {
+        let original = target.original
+        var current: BluetoothReload.Identity? = original
+        let pinned = BluetoothReload(original: original, current: { current }, request: target.request)
+        let result = window.run(pin: { pinned }) {
+            current = .init(pid: 124, seconds: 100, microseconds: 8)
+            return .ready
+        }
+        XCTAssertEqual(result, .cleanupFailed)
+        XCTAssertTrue(settings.isEmpty)
+        XCTAssertEqual(events, ["set", "reload", "remove"])
+    }
+
+    func testNoReloadAfterUnverifiedWriteOrConcurrentChange() {
+        failActivationSync = true
+        XCTAssertEqual(window.run(pin: { self.target }) { .ready }, .unavailable)
+        XCTAssertEqual(events, ["set", "remove"])
+        events = []
+        failActivationSync = false
+        XCTAssertEqual(window.run(pin: { self.target }) {
+            settings["Other"] = true
+            return .ready
+        }, .cleanupFailed)
+        XCTAssertEqual(events, ["set", "reload", "remove"])
+        XCTAssertEqual(settings["Other"] as? Bool, true)
+    }
+
     func testFailedActivationRollsBackBeforeReporting() {
         failActivationSync = true
         XCTAssertEqual(window.run { XCTFail("Must not capture"); return .ready }, .unavailable)
@@ -57,6 +175,18 @@ final class MeterWindowTests: XCTestCase {
         XCTAssertEqual(events, ["set"])
     }
 
+    func testDoesNotAdoptAnExternallyRestoredSettingAfterMissingReadback() {
+        var reads = 0
+        let replaced = MeterDiagnostics(read: {
+            reads += 1
+            return reads < 3 ? [:] : [MeterDiagnostics.key: MeterDiagnostics.live]
+        }, write: { value in
+            XCTAssertNotNil(value)
+            return true
+        })
+        XCTAssertEqual(replaced.run { XCTFail("Unexpected hold"); return .ready }, .cleanupFailed)
+    }
+
     func testDoesNotClobberConcurrentSettings() {
         XCTAssertEqual(window.run { settings["Other"] = "external"; return .expired }, .expired)
         XCTAssertEqual(settings.count, 1)
@@ -67,6 +197,16 @@ final class MeterWindowTests: XCTestCase {
             return .ready
         }, .cleanupFailed)
         XCTAssertEqual(settings["HCITraces"] as? [String: Bool], ["HCILiveTraces": false])
+    }
+
+    func testDoesNotRemoveNumericallyEquivalentForeignValues() {
+        let replacements = MeterDiagnostics.live.mapValues { $0 ? 1 : 0 }
+        XCTAssertEqual(window.run(pin: { self.target }) {
+            settings[MeterDiagnostics.key] = replacements
+            return .ready
+        }, .cleanupFailed)
+        XCTAssertEqual(settings[MeterDiagnostics.key] as? [String: Int], replacements)
+        XCTAssertEqual(events, ["set", "reload"])
     }
 
     func testCleanupFailureIsDistinctFromTimeout() {
