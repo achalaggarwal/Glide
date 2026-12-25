@@ -4,9 +4,11 @@ Use your Siri Remote as a mouse and shortcut controller for your Mac. Glide live
 
 ## Download for macOS
 
-**[Download Glide 0.5.0 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.5.0/Glide-0.5.0-macOS.zip)** · [Install with Homebrew](#homebrew)
+**[Download Glide 0.5.1 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.5.1/Glide-0.5.1-macOS.zip)** · [Install with Homebrew](#homebrew)
 
-Build 14 runs on Apple silicon and Intel Macs with macOS 14 or later. It adds hold-to-talk for the fourth-generation Siri Remote (A3592) and includes the original A1513 microphone preview. The A3592 requires macOS 27.2.1 or later.
+Build 15 adds [Glide Help](#buttons) with eight keyboard shortcuts and a way to open Mission Control directly. Choose **About Glide** from the menu bar to check your version and build.
+
+Glide runs on Apple silicon and Intel Macs with macOS 14 or later. The fourth-generation Siri Remote (A3592) requires macOS 27.2.1 or later.
 
 1. Unzip the download, move **Glide.app** to **Applications** and open it.
 2. Choose **Use Controls Only** or [set up the microphone](#microphone-setup).
@@ -16,7 +18,7 @@ Build 14 runs on Apple silicon and Intel Macs with macOS 14 or later. It adds ho
 
 The app is ad hoc signed. The optional installer is unsigned. Neither is notarized by Apple. macOS may block Glide on first launch. Review [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445) and only open software you trust.
 
-[Release notes](https://github.com/achalaggarwal/Glide/releases/tag/v0.5.0) · [App SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.0/Glide-0.5.0-macOS.zip.sha256) · [Source ZIP](https://github.com/achalaggarwal/Glide/releases/download/v0.5.0/Glide-0.5.0-source.zip) · [Source SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.0/Glide-0.5.0-source.zip.sha256)
+[Release notes](https://github.com/achalaggarwal/Glide/releases/tag/v0.5.1) · [App SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.1/Glide-0.5.1-macOS.zip.sha256) · [Source ZIP](https://github.com/achalaggarwal/Glide/releases/download/v0.5.1/Glide-0.5.1-source.zip) · [Source SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.1/Glide-0.5.1-source.zip.sha256)
 
 ### Homebrew
 
@@ -29,7 +31,14 @@ brew install --cask achalaggarwal/glide/glide
 
 Open Glide from Applications. Homebrew manages the app. [Microphone support](#microphone-setup) is optional and requires separate administrator approval.
 
-**Upgrade** with `brew upgrade --cask achalaggarwal/glide/glide`. If you use the microphone, open Glide and choose **Microphone → Quit & Update…**.
+**Upgrade** an existing Homebrew installation with these commands.
+
+```sh
+brew update
+brew upgrade --cask achalaggarwal/glide/glide
+```
+
+If you use the microphone, open Glide and choose **Microphone → Quit & Update…**. Reopen Glide from Applications.
 
 **Uninstall** with the command below. If you installed microphone support, [remove it in Glide](Microphone/README.md#uninstall-microphone-support) first. Reopen Glide once to clear the microphone settings, then quit it.
 
@@ -81,7 +90,7 @@ The decoder accepts frames compatible with the [third-generation Opus format](ht
 
 ### Original Siri Remote microphone
 
-The black **A1513** has a glass touch surface and no white ring around Menu. An earlier build delivered speech to a separate Core Audio client. Live capture and cleanup with build 14 remain unverified on this model.
+The black **A1513** has a glass touch surface and no white ring around Menu. An earlier build delivered speech to a separate Core Audio client. Live capture and cleanup with build 15 remain unverified on this model.
 
 On an Intel Mac running macOS 26.7.3, Bluetooth diagnostics reported **Bluetooth Profile Required**. This remains unresolved. **Test with Reload…** applies to one meter test on the A1513. Normal Siri holds never reload Bluetooth settings.
 
@@ -154,7 +163,7 @@ Back shares the Menu mapping, and Center shares the original trackpad click mapp
 
 Select a row or click a button on the illustrated remote. A mapping can send a key combination, modifier, mouse button, media key or text. It can also open an app, file or URL, run an Apple Shortcut or shell command, switch pointer modes, or do nothing.
 
-**Shortcut help (build 15 and later)** — Click **?** in Settings or choose **Glide Help** from the menu bar. Keep the reference open while editing a button or swipe. The running version and build appear at the bottom of Help and in **About Glide**.
+**Shortcut help** — Click **?** in Settings or choose **Glide Help** from the menu bar. Keep the reference open while editing a button or swipe. The running version and build appear at the bottom of Help and in **About Glide**.
 
 - **Mission Control** — If Control + Up doesn’t work, choose **TV → Press → Open app, file or URL**, paste `/System/Applications/Mission Control.app` and click **Save**. Leave **Test** before trying the button.
 - **Push to talk** — for an app bound to Right Option, choose **Siri → Press → Modifier key → Right Option**. Leave **Hold** at **None**. Glide holds the key until you release Siri. Your dictation app uses its selected microphone. On the A1513 or A3592, you can select **Glide Microphone** and enable unmuting alongside Right Option.
