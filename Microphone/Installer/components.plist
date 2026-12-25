@@ -3,7 +3,14 @@
 <plist version="1.0">
 <array>
     <dict>
-        <key>RootRelativeBundlePath</key><string>Library/Audio/Plug-Ins/HAL/GlideMicrophone.driver</string>
+        <key>RootRelativeBundlePath</key><string>Library/Audio/Plug-Ins/HAL/GlideRemoteMicrophone.driver</string>
+        <key>BundleIsRelocatable</key><false/>
+        <key>BundleIsVersionChecked</key><false/>
+        <key>BundleHasStrictIdentifier</key><true/>
+        <key>BundleOverwriteAction</key><string>upgrade</string>
+    </dict>
+    <dict>
+        <key>RootRelativeBundlePath</key><string>Applications/Glide.app</string>
         <key>BundleIsRelocatable</key><false/>
         <key>BundleIsVersionChecked</key><false/>
         <key>BundleHasStrictIdentifier</key><true/>

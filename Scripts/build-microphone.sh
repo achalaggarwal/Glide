@@ -126,15 +126,15 @@ build_package() {
     '
 }
 
-components="$stage/components.plist"
-cp "$source_dir/components.plist" "$components"
+# Both paths are fixed. macOS 15 plutil crashes inserting a top-level array index.
+components="$source_dir/components.plist"
 driver="Library/Audio/Plug-Ins/HAL/$driver_name"
+plutil -lint "$components"
+test "$(plutil -extract 0.RootRelativeBundlePath raw "$components")" = "$driver"
+test "$(plutil -extract 1.RootRelativeBundlePath raw "$components")" = "Applications/Glide.app"
 mkdir -p "$root/Applications"
 /usr/bin/ditto --norsrc --noextattr --noacl "$app" "$root/Applications/Glide.app"
-plutil -replace 0.RootRelativeBundlePath -string "$driver" "$components"
-plutil -insert 1 -json '{"RootRelativeBundlePath":"Applications/Glide.app","BundleIsRelocatable":false,"BundleIsVersionChecked":false,"BundleHasStrictIdentifier":true,"BundleOverwriteAction":"upgrade"}' "$components"
 Scripts/build-mic-driver.sh "$stage/driver" "$client"
-plutil -lint "$components"
 bundle="$stage/driver/$driver_name/Contents"
 mkdir -p "$root/$driver/Contents/MacOS" "$root/$driver/Contents/_CodeSignature"
 install -m 644 "$bundle/Info.plist" "$root/$driver/Contents/"
