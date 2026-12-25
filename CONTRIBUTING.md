@@ -48,7 +48,7 @@ For hardware changes, verify the generation and model number on both initial con
 
 On clickpad models (2nd generation or later), check each ring direction and the center in **Test**, then separately check swiping and circular scrolling. Hold the side Siri button and confirm its highlight clears on release. Verify whether volume, mute and playback trigger exactly once. Skip Power if you cannot risk sleeping the Mac. Report the model and product ID from `--diagnose` with any failure. No Bluetooth recordings are needed.
 
-## A1513 microphone
+## Siri Remote microphone
 
 The [microphone preview](Microphone/README.md) is part of the main Swift package. Run `swift test` for offline checks. Keep Bluetooth service signals, radio resets, audio service restarts and real device holds out of automated tests. Exercise the restart request only with a mock executor. Check that the first launch and installer return open Microphone, ordinary launches open Buttons and setup never changes the user’s microphone opt-in. Never submit device identifiers, live traces, audio or Apple tools.
 
@@ -58,7 +58,7 @@ Ship new features in the standard Glide app. Test their entry points in the down
 
 From a clean Git checkout, run `./Scripts/source-release.sh`. It exports HEAD, runs the full test suite, builds the universal app and checks the unpacked ZIP. The `--verify-setup` check requires the Microphone tab, an off-by-default microphone and an intact bundled installer. It stages a temporary copy without opening Installer or accessing hardware. The script also checks both client signatures against the helper’s pins, checks for local paths and runs an offline benchmark. It leaves your local `dist/Glide.app` alone.
 
-The installer packages the signed client before the installer is embedded. This lets the helper pin both architecture signatures of the installed app. After adding the installer and its digest, the script signs the download again. Changing the installed client requires rebuilding the package.
+The build embeds an administrator-only removal package in the client before signing. It exercises removal in a non-root fixture directory with service and preference calls stubbed. The install package contains that signed client. This lets the helper pin both architecture signatures of the installed app. After adding the installer and its digest, the script signs the download again. A second component installs a root-owned copy of the same setup package and its digest for reinstall. It excludes itself and the Apple runtime. Changing the installed client requires rebuilding the package.
 
 Use the versioned `-macOS.zip` and `-source.zip` files in `dist/` and their matching SHA-256 checksums. Review the source, commit metadata and screenshots for personal data before publishing. Use generic sRGB for screenshots to avoid embedding display hardware profiles. Release builds use the default bundle identifier and an ad hoc signature.
 

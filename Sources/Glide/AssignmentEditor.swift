@@ -12,6 +12,7 @@ struct AssignmentEditor: View {
     @State private var recording = false
     @State private var confirmPower = false
     private let hasClickpad: Bool
+    @State private var microphoneModel: RemoteModel?
     @State private var microphoneDraft: Bool?
     @State private var microphoneAvailable = false
     @State private var confirmMicrophone = false
@@ -24,8 +25,10 @@ struct AssignmentEditor: View {
         self.app = app
         self.hasClickpad = model.hasClickpad
         _draft = State(initialValue: model.assignment(input, app: app))
-        let offersMicrophone = input == .siri && model.remoteModel == .a1513
-        _microphoneDraft = State(initialValue: offersMicrophone ? model.config.microphoneEnabled == true : nil)
+        // Keep an open editor bound to the model for which consent was requested.
+        let remote = input == .siri ? model.microphoneRemote : nil
+        _microphoneModel = State(initialValue: remote)
+        _microphoneDraft = State(initialValue: remote.map { model.config.microphoneEnabled(for: $0) })
     }
 
     var body: some View {
@@ -40,15 +43,18 @@ struct AssignmentEditor: View {
                     Toggle("Repeat while held", isOn: $draft.repeats)
                 }
             }
-            if let enabled = Binding($microphoneDraft) {
+            if let remote = microphoneModel, remote == model.remoteModel, let enabled = Binding($microphoneDraft) {
                 Divider()
                 Group {
                     if microphoneAvailable || enabled.wrappedValue {
                         MicrophoneSwitch(label: "Unmute Glide Microphone while held", enabled: enabled,
                                          available: microphoneAvailable)
-                            .alert(isPresented: $confirmMicrophone) { MicrophoneSwitch.confirmation(enable: save) }
+                            .alert(isPresented: $confirmMicrophone) {
+                                MicrophoneSwitch.confirmation(for: remote, enable: save)
+                            }
                     } else {
                         let changed = restoreMapping || draft != model.assignment(input, app: app)
+                            || enabled.wrappedValue != model.config.microphoneEnabled(for: remote)
                         Button(changed ? "Save & Set Up Microphone…" : "Set Up Microphone…") {
                             if changed { save() } else { dismiss() }
                             showMicrophoneSetup()
@@ -66,7 +72,8 @@ struct AssignmentEditor: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
-                    if microphoneDraft == true && model.config.microphoneEnabled != true {
+                    if let remote = microphoneModel, remote == model.remoteModel,
+                       microphoneDraft == true && !model.config.microphoneEnabled(for: remote) {
                         confirmMicrophone = true
                         return
                     }
@@ -82,6 +89,11 @@ struct AssignmentEditor: View {
         .frame(width: 460)
         .onAppear { model.editing = true }
         .onDisappear { model.editing = false }
+        .onChange(of: model.remoteModel) { _, current in
+            guard let remote = microphoneModel, remote != current else { return }
+            confirmMicrophone = false
+            microphoneDraft = model.config.microphoneEnabled(for: remote)
+        }
         .alert("Assign the Power button?", isPresented: $confirmPower) {
             Button("Assign", action: save)
             Button("Cancel", role: .cancel) {}
@@ -110,14 +122,21 @@ struct AssignmentEditor: View {
     }
 
     private func save() {
-        if let enabled = microphoneDraft {
+        if let remote = microphoneModel, let enabled = microphoneDraft {
             var updated = model.config
             if restoreMapping { updated.assign(nil, to: input, app: app) }
             // A global mic change alone must leave per-app inheritance intact.
             if draft != updated.assignment(input, app: app) {
                 updated.assign(normalized, to: input, app: app)
             }
-            if enabled != (updated.microphoneEnabled == true) { updated.microphoneEnabled = enabled }
+            if remote == model.remoteModel && enabled != updated.microphoneEnabled(for: remote) {
+                if enabled && !MicrophoneSetup().available {
+                    microphoneAvailable = false
+                    microphoneDraft = false
+                    return
+                }
+                updated.setMicrophoneEnabled(enabled, for: remote)
+            }
             if updated != model.config { model.config = updated }
             dismiss()
             return

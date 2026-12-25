@@ -9,7 +9,9 @@ private final class Hold: MicrophoneHold {
     private(set) var stops = 0
     var send: (MicrophoneEvent) -> Void = { _ in }
     private(set) var destination: MicrophoneDestination?
-    func start(_ destination: MicrophoneDestination, event: @escaping (MicrophoneEvent) -> Void) {
+    private(set) var reload = false
+    func start(_ destination: MicrophoneDestination, reloadBluetooth: Bool, event: @escaping (MicrophoneEvent) -> Void) {
+        reload = reloadBluetooth
         self.destination = destination
         starts += 1
         send = event
@@ -18,6 +20,21 @@ private final class Hold: MicrophoneHold {
 }
 
 final class SiriMicrophoneTests: XCTestCase {
+    func testA1513UsesSameMeterConsentAndNeverReloadsDuringNormalPress() {
+        let hold = Hold()
+        let mic = SiriMicrophone { hold }
+        let device = RemoteIdentity(product: RemoteModel.a1513.rawValue, identifier: "fixture")
+        mic.remoteChanged(device)
+        mic.armReloadTest()
+        mic.edge(down: true, destination: .meter, product: device.product)
+        XCTAssertTrue(hold.reload)
+        mic.edge(down: false, destination: nil, product: nil)
+        hold.send(.cleanup(true))
+        mic.edge(down: true, destination: .virtualInput, product: device.product)
+        XCTAssertFalse(hold.reload)
+        mic.stop()
+    }
+
     func testDiagnosticsAreBoundToTheAppAndDestination() {
         XCTAssertTrue(MicrophoneIPC.usesLiveDiagnostics(meter: true))
         XCTAssertTrue(MicrophoneIPC.usesLiveDiagnostics(meter: false))
@@ -209,7 +226,7 @@ final class SiriMicrophoneTests: XCTestCase {
         let mic = SiriMicrophone { hold }
         mic.edge(down: true, destination: nil, product: RemoteMode.voiceModel.rawValue)
         mic.edge(down: true, destination: .virtualInput, product: nil)
-        for model in RemoteModel.allCases where model != RemoteMode.voiceModel {
+        for model in RemoteModel.allCases where model != RemoteMode.voiceModel && model != .a3592 {
             XCTAssertNil(RemoteMode.testMicrophone.microphoneDestination(enabled: true, trusted: true, remote: model))
             mic.edge(down: true, destination: .meter, product: model.rawValue)
             mic.edge(down: true, destination: .virtualInput, product: model.rawValue)

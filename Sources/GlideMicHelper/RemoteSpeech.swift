@@ -14,8 +14,7 @@ struct RemoteSpeech {
         var frames = 0
     }
     private(set) var stats = Stats()
-    private var line = [UInt8]()
-    private var overflow = false
+    private var rows = PacketLoggerRows()
     private var fragment = [UInt8]()
     private var assembling: UInt16?
     private var speaker: UInt16?
@@ -23,41 +22,28 @@ struct RemoteSpeech {
 
     mutating func consume(_ block: Data, emit: (Event) -> Void) {
         guard !released else { return }
-        for b in block {
-            if b == 10 {
-                stats.lines += 1
-                let event = overflow ? nil : parse()
-                line.removeAll(keepingCapacity: true)
-                overflow = false
-                if let event {
-                    emit(event)
-                    if event == .released { released = true; return }
-                }
-            } else if line.count < 1024 { line.append(b) }
-            else { overflow = true }
+        for byte in block {
+            if byte == 10 { stats.lines += 1 }
+            guard let row = rows.append(byte, maxBytes: 93, named: true) else { continue }
+            let event: Event?
+            switch row {
+            case .send(let bytes?): event = parse(bytes, sent: true)
+            case .receive(let bytes, _): event = parse(bytes, sent: false)
+            default: continue
+            }
+            if let event {
+                emit(event)
+                if event == .released { released = true; return }
+            }
         }
     }
 
-    private mutating func parse() -> Event? {
-        // nhdr pads the last column with spaces. A split limit of 93 makes
-        // that padding a spurious 94th field on a complete voice report.
-        let fields = line.split { $0 == 32 || $0 == 9 || $0 == 13 }
-        guard let index = fields.lastIndex(where: { $0.elementsEqual("RECV".utf8) || $0.elementsEqual("SEND".utf8) })
-        else { return nil }
-        let hex = fields[(index + 1)...]
-        guard (5...93).contains(hex.count) else { return nil }
-        var bytes = [UInt8]()
-        bytes.reserveCapacity(hex.count)
-        for field in hex {
-            guard field.count == 2, let byte = UInt8(String(decoding: field, as: UTF8.self), radix: 16) else { return nil }
-            bytes.append(byte)
-        }
-
+    private mutating func parse(_ bytes: [UInt8], sent: Bool) -> Event? {
         let boundary = bytes[1] >> 4
         let first = boundary == 0 || boundary == 2
         let body = bytes.dropFirst(4)
         guard bytes[3] == 0 else { return nil }
-        if fields[index].elementsEqual("SEND".utf8) {
+        if sent {
             // Count only a Gen 1 ATT Write Request or Command to start voice.
             if first, bytes[2] == 9, body.count == 9, body.starts(with: [5, 0, 4, 0]),
                bytes[8] == 0x12 || bytes[8] == 0x52, body.suffix(4).elementsEqual([0x1d, 0, 0x98, 1]) {

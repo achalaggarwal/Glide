@@ -2,6 +2,7 @@ import AppKit
 import Combine
 import SwiftUI
 import GlideCore
+import GlideMicIPC
 
 @main
 enum GlideApp {
@@ -12,23 +13,35 @@ enum GlideApp {
         if CommandLine.arguments.contains("--verify-setup") {
             guard SectionTab.allCases.contains(.microphone), Configuration().microphoneEnabled != true,
                   MicrophoneLaunch.offer.section == .microphone, MicrophoneLaunch.resume.section == .microphone,
-                  let installer = MicrophoneInstaller.bundled, let package = try? installer.stage() else {
-                exit(EXIT_FAILURE)
+                  Configuration().a3592AudioOptIn != true,
+                  let installer = MicrophoneInstaller.installer, let uninstaller = MicrophoneInstaller.uninstaller
+            else { exit(EXIT_FAILURE) }
+            for tool in [installer, uninstaller] {
+                guard let package = try? tool.stage() else { exit(EXIT_FAILURE) }
+                try? FileManager.default.removeItem(at: package.deletingLastPathComponent())
             }
-            try? FileManager.default.removeItem(at: package.deletingLastPathComponent())
             print("Verified Glide microphone setup")
             return
         }
         if CommandLine.arguments.contains("--diagnose") {
             print("Accessibility:", AXIsProcessTrusted() ? "allowed" : "not allowed")
             print("MultitouchSupport:", TouchReader().available ? "loaded" : "unavailable")
-            print("\(RemoteMode.voiceModel.modelNumber) audio:", MicrophoneSetup().diagnostic)
+            let setup = MicrophoneSetup()
+            print("Audio helper:", setup.diagnostic)
+            print("Microphone installer:", setup.installer == nil ? "unavailable" : "present")
+            print("Microphone uninstaller:", setup.uninstaller == nil ? "unavailable" : "present")
+            print("Glide Microphone:", GlideAudioOutput.available ? "available" : "unavailable")
             let devices = RemoteReader.connectedRemotes()
             if devices.isEmpty { print("Siri Remote: not connected") }
             for device in devices {
                 print(RemoteModel(rawValue: device.product)?.name ?? "Unknown Siri Remote",
                       String(format: "0x%04x", device.product))
                 print("Remote battery:", RemoteBattery.read(device)?.label ?? "unavailable")
+                if device.product == RemoteModel.a3592.rawValue {
+                    let endpoint = ClickpadMicrophone.find()
+                    print("A3592 audio HID:", endpoint != nil && endpoint?.identifier == device.identifier ? "present" : "unavailable")
+                    print("A3592 link filter:", endpoint?.soleRemote == true ? "single remote" : "address required")
+                }
             }
             return
         }
@@ -60,6 +73,9 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         center.addObserver(self, selector: #selector(resume), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
         installMenus()
         let launch = MicrophoneLaunch.consume(bundled: MicrophoneInstaller.bundled != nil)
+        if launch == .removal {
+            launch.reconcile(&model.config, componentsPresent: MicrophoneSetup.hasComponents)
+        }
         let view = NSHostingView(rootView: SettingsView(model: model, launch: launch))
         // Both panes already include the title bar area.
         view.safeAreaRegions = []

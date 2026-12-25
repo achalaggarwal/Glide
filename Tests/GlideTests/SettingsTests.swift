@@ -88,7 +88,7 @@ final class SettingsTests: XCTestCase {
         let shortcut = Assignment(.key(KeyChord(61)))
         model.config.assign(shortcut, to: .siri, app: "com.example.notes")
         for remote in RemoteModel.allCases {
-            let supported = remote == .a1513
+            let supported = remote == .a1513 || remote == .a3592
             XCTAssertEqual(model.config.assignment(.siri, remote: remote), .standard(.siri))
             XCTAssertEqual(model.config.assignment(.siri, app: "com.example.notes", remote: remote), shortcut)
             XCTAssertEqual(RemoteMode.normal.microphoneDestination(enabled: true, trusted: true, remote: remote),

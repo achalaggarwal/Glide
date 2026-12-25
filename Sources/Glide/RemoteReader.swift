@@ -33,26 +33,28 @@ final class RemoteReader {
 
     static let products = RemoteReport.products
 
-    enum VoiceSelection {
-        case normal, preferA1513, onlyA1513
+    struct VoiceSelection: Equatable {
+        static let normal = VoiceSelection(enabled: false, trusted: true, mode: .normal)
+        private let preferred: [Int]
+        let products: [Int]
 
-        init(enabled: Bool, trusted: Bool, mode: RemoteMode) {
-            if mode == .testMicrophone || (enabled && mode == .normal) {
-                self = trusted ? .preferA1513 : .onlyA1513
-            } else {
-                self = .normal
+        init(enabled: Bool, trusted: Bool, mode: RemoteMode, clickpad: Bool = false, testing: RemoteModel? = nil) {
+            let models: [RemoteModel]
+            switch mode {
+            case .testButtons: models = []
+            case .testMicrophone: models = [testing ?? .a1513]
+            case .normal: models = [.a1513, .a3592].filter { $0 == .a1513 ? enabled : clickpad }
             }
-        }
-
-        var products: [Int] {
-            self == .onlyA1513 ? [RemoteModel.a1513.rawValue] : RemoteReader.products
+            preferred = models.map(\.rawValue)
+            products = !trusted && !preferred.isEmpty ? preferred : RemoteReader.products
         }
 
         func ordered<Device>(_ devices: [Device], product: (Device) -> Int?) -> [Device] {
-            guard self != .normal else { return devices }
-            let supported = devices.filter { product($0) == RemoteModel.a1513.rawValue }
-            if self == .onlyA1513 { return supported }
-            return supported + devices.filter { product($0) != RemoteModel.a1513.rawValue }
+            guard !preferred.isEmpty else { return devices }
+            func supports(_ device: Device) -> Bool { product(device).map(preferred.contains) ?? false }
+            let supported = devices.filter(supports)
+            if products == preferred { return supported }
+            return supported + devices.filter { !supports($0) }
         }
     }
     var voiceSelection = VoiceSelection.normal

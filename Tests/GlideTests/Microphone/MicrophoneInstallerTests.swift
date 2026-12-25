@@ -18,6 +18,41 @@ final class MicrophoneInstallerTests: XCTestCase {
         XCTAssertEqual(step(helper: true, driver: true, input: true, bundled: false), .ready)
     }
 
+    func testCacheRequiresThisClientAndWellFormedManifest() throws {
+        let arm = String(repeating: "b", count: 40)
+        let intel = String(repeating: "a", count: 40)
+        let digest = String(repeating: "89abcdef", count: 8)
+        func verify(_ hashes: [String], _ expected: String, for client: String) throws -> String? {
+            let bytes = try PropertyListSerialization.data(fromPropertyList: ["SHA256": expected, "ClientHashes": hashes],
+                                                           format: .xml, options: 0)
+            return MicrophoneInstaller.validatedDigest(bytes, clientHash: client)
+        }
+        for hash in [arm, intel] {
+            XCTAssertEqual(try verify([arm, intel], digest, for: hash), digest)
+            XCTAssertNil(try verify([hash, hash], digest, for: hash))
+            XCTAssertNil(try verify([hash], digest, for: hash))
+        }
+        XCTAssertNil(try verify([arm, intel], digest, for: String(repeating: "f", count: 40)))
+        XCTAssertNil(try verify([arm, intel], digest + "a", for: arm))
+        XCTAssertNil(try verify([arm, intel], String(repeating: "?", count: 64), for: arm))
+        XCTAssertNil(MicrophoneInstaller.validatedDigest(Data(), clientHash: arm))
+    }
+
+    func testUninstallerHasItsOwnDigestAndName() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("fixture.pkg")
+        let bytes = Data("synthetic removal".utf8)
+        try bytes.write(to: file)
+        let digest = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        let staged = try MicrophoneInstaller(source: file, digest: digest, action: .uninstall).stage()
+        defer { try? FileManager.default.removeItem(at: staged.deletingLastPathComponent()) }
+        XCTAssertEqual(staged.lastPathComponent, "Uninstall Glide Microphone.pkg")
+        XCTAssertNotEqual(MicrophoneInstaller.Action.install.key, MicrophoneInstaller.Action.uninstall.key)
+        XCTAssertThrowsError(try MicrophoneInstaller(source: file, digest: "invalid", action: .uninstall).stage())
+    }
+
     func testInstallerStagingPreservesBytesAndRejectsReplacementOrSymlink() throws {
         let manager = FileManager.default
         let folder = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)

@@ -11,7 +11,7 @@ enum RemoteMode {
     static let voiceModel = RemoteModel.a1513
 
     func microphoneDestination(enabled: Bool, trusted: Bool, remote: RemoteModel? = Self.voiceModel) -> MicrophoneDestination? {
-        guard remote == Self.voiceModel else { return nil }
+        guard remote == Self.voiceModel || remote == .a3592 else { return nil }
         switch self {
         case .testMicrophone: return .meter
         case .testButtons: return nil
@@ -24,7 +24,7 @@ enum RemoteMode {
     func sendsMapping(for input: Control, remote: RemoteModel? = Self.voiceModel) -> Bool {
         // Only the explicit meter test intercepts Siri. A normal press sends
         // its saved mapping independently of the virtual microphone gate.
-        self != .testButtons && !(self == .testMicrophone && input == .siri && remote == Self.voiceModel)
+        self != .testButtons && !(self == .testMicrophone && input == .siri && (remote == Self.voiceModel || remote == .a3592))
     }
 }
 
@@ -34,15 +34,18 @@ final class GlideModel: ObservableObject {
     @Published var config = Configuration() {
         didSet {
             if oldValue.pad != config.pad { touch.cancelStroke() }
-            if (oldValue.microphoneEnabled == true) != (config.microphoneEnabled == true) {
-                let enabled = config.microphoneEnabled == true
-                if running && (!trusted || (enabled && remoteModel != .a1513)) {
-                    // Mic-only mode needs a different HID device filter.
+            if oldValue.a3592AudioOptIn == true && config.a3592AudioOptIn != true {
+                microphone.setReloadOnHold(false)
+            }
+            if oldValue.microphoneEnabled != config.microphoneEnabled ||
+                oldValue.a3592AudioOptIn != config.a3592AudioOptIn {
+                let enabled = config.microphoneEnabled(for: remoteModel)
+                if running && (!trusted || (!enabled && hasAudioOptIn)) {
                     restart()
                 } else {
-                    reader.voiceSelection = .init(enabled: enabled, trusted: trusted, mode: mode)
-                    if !enabled {
-                        if microphone.requested { cancelSiriMapping() }
+                    reader.voiceSelection = voiceSelection
+                    if !enabled && mode == .normal {
+                        if remoteModel == .a1513 && microphone.requested { cancelSiriMapping() }
                         microphone.stop()
                     }
                 }
@@ -77,9 +80,11 @@ final class GlideModel: ObservableObject {
             restart()
         }
     }
+    private var meterModel: RemoteModel?
     @Published var mode = RemoteMode.normal {
         didSet {
             guard mode != oldValue else { return }
+            meterModel = mode == .testMicrophone ? remoteModel : nil
             cancel()
             microphone.resetMeter()
             // Tests can read the remote without permission to send keystrokes.
@@ -131,8 +136,14 @@ final class GlideModel: ObservableObject {
     private var deadline: DispatchWorkItem?
     private var retry: DispatchWorkItem?
     private var now: Double { ProcessInfo.processInfo.systemUptime }
+    private var hasAudioOptIn: Bool { config.microphoneEnabled == true || config.a3592AudioOptIn == true }
+    private var voiceSelection: RemoteReader.VoiceSelection {
+        .init(enabled: config.microphoneEnabled == true, trusted: trusted, mode: mode,
+              clickpad: config.a3592AudioOptIn == true, testing: meterModel)
+    }
+
     private var capturing: Bool {
-        return !paused && (trusted || mode != .normal || config.microphoneEnabled == true)
+        return !paused && (trusted || mode != .normal || hasAudioOptIn)
     }
     private var canSend: Bool { !paused && !editing && !testing && !suspended && trusted }
 
@@ -162,12 +173,14 @@ final class GlideModel: ObservableObject {
     }
 
     func start() {
+        if config.a3592AudioOptIn != true && microphone.reloadOnHold { microphone.setReloadOnHold(false) }
         trusted = AXIsProcessTrusted()
         frontApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
         reader.onConnection = { [weak self] id, error in
             guard let self else { return }
             self.cancel()
-            if id != RemoteMode.voiceModel.rawValue || error != nil { self.endMicrophoneTest() }
+            if id == nil || id != self.meterModel?.rawValue || error != nil { self.endMicrophoneTest() }
+            self.microphone.remoteChanged(self.reader.selectedRemote)
             self.stopTouch()
             self.product = id
             if let model = self.remoteModel { self.previewGeneration = model.generation }
@@ -179,6 +192,9 @@ final class GlideModel: ObservableObject {
         reader.onEdge = { [weak self] control, down in self?.edge(control, down: down) }
         microphone.onRelease = { [weak self] in self?.reader.voiceReleased() }
         microphone.onStreamLost = { [weak self] in self?.cancelSiriMapping() }
+        microphone.onCleanupFailure = { [weak self] in
+            self?.issue = "Microphone paused. Glide couldn’t verify Bluetooth diagnostics cleanup. Check Bluetooth diagnostic settings before testing again."
+        }
         output.onError = { [weak self] in self?.issue = $0 }
         pad.onFrame = { [weak self] in self?.sample($0, $1, $2, $3) }
         restart()
@@ -229,7 +245,7 @@ final class GlideModel: ObservableObject {
         guard !suspended else { return }
         stop()
         running = true
-        reader.voiceSelection = .init(enabled: config.microphoneEnabled == true, trusted: trusted, mode: mode)
+        reader.voiceSelection = voiceSelection
         reader.start(capture: capturing)
     }
 
@@ -288,7 +304,7 @@ final class GlideModel: ObservableObject {
             let active = !paused && !editing && !suspended && hidError == nil
                 && (mode != .testMicrophone || windowVisible)
             let destination = active
-                ? mode.microphoneDestination(enabled: config.microphoneEnabled == true, trusted: trusted, remote: remoteModel)
+                ? mode.microphoneDestination(enabled: config.microphoneEnabled(for: remoteModel), trusted: trusted, remote: remoteModel)
                 : nil
             microphone.edge(down: down, destination: destination, product: product)
         }

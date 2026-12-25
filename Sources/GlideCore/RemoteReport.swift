@@ -9,7 +9,7 @@ public enum RemoteGeneration: String, CaseIterable {
 }
 
 /// Product IDs in AppleBluetoothRemote's button collection on macOS 27.3.
-/// 0x0316 is the fifth entry. Its A3592 association awaits hardware testing.
+/// A physical A3592 advertised and connected as 0x0316.
 public enum RemoteModel: Int, CaseIterable {
     case a1513 = 0x0266, a1962 = 0x026D
     case a2540 = 0x0314, a2854 = 0x0315, a3592 = 0x0316

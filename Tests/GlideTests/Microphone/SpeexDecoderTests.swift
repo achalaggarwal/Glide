@@ -82,7 +82,7 @@ final class SpeexDecoderTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: file) }
         let task = Process()
         task.executableURL = URL(fileURLWithPath: command)
-        task.arguments = ["convert", "-i", file.path, "-s", "-f", "nhdr"]
+        task.arguments = PacketLoggerTerminal.arguments + ["-i", file.path]
         task.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
         task.standardOutput = pipe

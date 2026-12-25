@@ -202,7 +202,7 @@ struct SettingsView: View {
                         }
                         Text(value.press.label).foregroundStyle(value.press == .none ? .tertiary : .secondary)
                             .lineLimit(1).truncationMode(.middle).layoutPriority(-1)
-                        if input == .siri && model.remoteModel == .a1513 && model.config.microphoneEnabled == true {
+                        if input == .siri && model.config.microphoneEnabled(for: model.remoteModel) {
                             Image(systemName: "mic.fill").foregroundStyle(.secondary)
                                 .accessibilityLabel("Unmute Glide Microphone while held")
                         }
