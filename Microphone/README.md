@@ -1,10 +1,14 @@
 # Siri Remote microphone preview
 
+[Download Glide 0.5.0 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.5.0/Glide-0.5.0-macOS.zip) (build 14). If you already installed microphone support, [update the helper](#update-or-reinstall) to match the app.
+
 The A1513 and A3592 share one PacketLogger runtime, helper and virtual microphone. Each model has its own unmute switch. Choose **Use Controls Only** to skip setup. Open **Microphone** to return.
 
 **A3592 on macOS 27.3** — The virtual input registered as 48 kHz mono. Native HID yielded no speech. Without a settings reload the shared reader reported **No PacketLogger output**. One **Test with Reload…** hold in build 12 produced 7.02 seconds of decoded audio in Glide’s local meter. The reader stopped, the temporary preference was absent and the Bluetooth service had the same process ID and start time after release.
 
 **Build 13 virtual input test** — An independent Core Audio client bound to Glide’s device UID observed initial silence, a 1.58-second open gate, 1.12 seconds of active audio blocks and 1.25 seconds of silence after the gate closed. The first signal arrived about 0.44 seconds after the gate opened in this trial. The user confirmed the assigned keyboard shortcut fired. The client measured levels only. Speech intelligibility and sustained recording quality were not evaluated.
+
+**A1513 on Intel** — On macOS 26.7.3, the Bluetooth service refused live capture with **Bluetooth Profile Required**. Build 14 has no confirmed fix for this error. **Test with Reload…** can request one settings reload for the meter. A successful meter test alone cannot confirm normal A1513 holds, which never reload Bluetooth settings. Glide does not install a logging profile.
 
 ## Before you test
 
