@@ -51,6 +51,8 @@ static void properties(CFBundleRef bundle) {
     assert(integer(Device, kAudioDevicePropertyDeviceCanBeDefaultDevice, input));
     assert(!integer(Device, kAudioDevicePropertyDeviceCanBeDefaultDevice, output));
     assert(!integer(Device, kAudioDevicePropertyDeviceCanBeDefaultSystemDevice, output));
+    assert(!integer(Device, 'resc', global));
+    assert(!integer(Device, 'resf', global));
     assert(integer(Input, kAudioStreamPropertyTerminalType, global) == kAudioStreamTerminalTypeMicrophone);
     assert(integer(Input, kAudioStreamPropertyDirection, global));
     assert(!integer(Output, kAudioStreamPropertyDirection, global));
