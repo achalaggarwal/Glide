@@ -1,4 +1,5 @@
 import AudioToolbox
+import GlideCore
 import MicBuffer
 import XCTest
 @testable import Glide
@@ -32,14 +33,68 @@ final class GlideAudioOutputTests: XCTestCase {
 
     private let endpoint = Endpoint()
 
+    func testWhiteRingRemoteDecodesOpusAndSpeexOnSeparateHolds() throws {
+        let opus = try XCTUnwrap(Data(base64Encoded:
+            "uH9cROMHHTId7f3G4pz9eNltBDM8k+oXgERkQF+T/hXtlI54EDBbJw4dIDk9hEb1lDUABiXAT0ngwXc9"))
+        let speex = try tonePackets()
+        for useOpus in [true, false] {
+            let stream = try XCTUnwrap(RemoteVoiceStream(.virtualInput, remote: .a1962) {
+                GlideAudioOutput(endpoint: endpoint)
+            })
+            var parser = RemoteSpeech(product: RemoteModel.a1962.rawValue)
+            var frames = 0
+            var releases = 0
+            for index in 0...speex.count {
+                let mask: UInt8 = index == speex.count ? 0 : 0x10
+                var body: [UInt8] = [useOpus ? 104 : 85, 0, 4, 0, 0x1B, 0x23, 0, 0x10, mask]
+                if useOpus {
+                    body += [0, 0, UInt8(index), 0, UInt8(opus.count)]
+                    body += opus
+                    body += Array(repeating: 0, count: 94 - opus.count)
+                } else {
+                    body += speex[index % speex.count]
+                    body += [70, 0] + Array(repeating: 0, count: 8)
+                }
+                let acl: [UInt8] = [1, 0x20, 27, 0] + body
+                let hex = acl.map { String(format: "%02X", $0) }.joined(separator: " ")
+                parser.consume(Data("12:10:00.000  0x0001  RECV  \(hex)\r\n".utf8)) { event in
+                    switch event {
+                    case .speech(let audio):
+                        guard case .level = stream.process(audio) else { return XCTFail("Missing A1962 audio") }
+                        frames += 1
+                    case .released:
+                        stream.mute()
+                        releases += 1
+                    }
+                }
+                if mask != 0 {
+                    XCTAssertTrue(try render(960).contains { abs($0) > 0.01 })
+                    XCTAssertNil(stream.process(useOpus ? speex[0] : opus))
+                }
+            }
+            XCTAssertEqual(frames, speex.count)
+            XCTAssertEqual(releases, 1)
+            XCTAssertEqual(try render(960, silent: true), Array(repeating: 0, count: 960))
+            stream.stop()
+        }
+    }
+
     func testOpusToneReachesVirtualInputAndReleaseSilencesQueuedAudio() throws {
-        let stream = try XCTUnwrap(RemoteVoiceStream(.virtualInput, remote: .a3592) {
+        for model in [RemoteModel.a2540, .a2854, .a3592] {
+            endpoint.calls = []
+            try verifyOpusInput(model)
+        }
+    }
+
+    private func verifyOpusInput(_ model: RemoteModel) throws {
+        let stream = try XCTUnwrap(RemoteVoiceStream(.virtualInput, remote: model) {
             GlideAudioOutput(endpoint: endpoint)
         })
         // Synthetic 400 Hz tone, 20 ms of 16 kHz mono Opus in a 60-byte test packet.
         let packet = try XCTUnwrap(Data(base64Encoded:
             "uH9cROMHHTId7f3G4pz9eNltBDM8k+oXgERkQF+T/hXtlI54EDBbJw4dIDk9hEb1lDUABiXAT0ngwXc9"))
-        var parser = try XCTUnwrap(A3592HelperStream(address: "02:AA:BB:CC:DD:01", soleRemote: true))
+        var parser = try XCTUnwrap(ClickpadHelperStream(address: "02:AA:BB:CC:DD:01",
+                                                       product: model.rawValue, soleRemote: true))
         var accepted = 0
         for sequence: UInt8 in 0..<4 {
             var notification: [UInt8] = [0x42, 0x20, 106, 0, 102, 0, 4, 0, 0x1B, 0x35, 0, 0, 0, sequence, 0, 60]
@@ -48,7 +103,7 @@ final class GlideAudioOutputTests: XCTestCase {
             let hex = notification.map { String(format: "%02X", $0) }.joined(separator: " ")
             let row = "Oct 09 08:53:21.000  00:00:00:00:00:00  0x0042  RECV  \(hex)\r\n"
             parser.consume(Data(row.utf8)) { frame in
-                guard case .level = stream.process(frame.opus) else { return XCTFail("Missing A3592 level") }
+                guard case .level = stream.process(frame.opus) else { return XCTFail("Missing \(model.modelNumber) level") }
                 accepted += 1
             }
         }

@@ -23,9 +23,15 @@ private final class Hold: MicrophoneHold {
 }
 
 final class SiriMicrophoneTests: XCTestCase {
-    func testA1513UsesSameMeterConsentAndNeverReloadsDuringNormalPress() {
+    private func originalMicrophone(_ make: @escaping () -> MicrophoneHold) -> SiriMicrophone {
+        let mic = SiriMicrophone { _ in make() }
+        mic.remoteChanged(RemoteIdentity(product: RemoteModel.a1513.rawValue, identifier: "fixture"))
+        return mic
+    }
+
+    func testA1513MeterConsentNeverAuthorizesNormalPress() {
         let hold = Hold()
-        let mic = SiriMicrophone { hold }
+        let mic = originalMicrophone { hold }
         let device = RemoteIdentity(product: RemoteModel.a1513.rawValue, identifier: "fixture")
         mic.remoteChanged(device)
         mic.armReloadTest()
@@ -51,7 +57,7 @@ final class SiriMicrophoneTests: XCTestCase {
         enum End: CaseIterable { case hid, stream, missingHelper, interrupted }
         for end in End.allCases {
             let hold = Hold()
-            let mic = SiriMicrophone { hold }
+            let mic = originalMicrophone { hold }
             var keyboard: [CGEvent] = []
             let output = MacOutput(post: { keyboard.append($0) })
             var buttons = ButtonEngine()
@@ -122,7 +128,7 @@ final class SiriMicrophoneTests: XCTestCase {
 
     func testVirtualInputUpdatesTheWaveformOnlyWhileHeld() {
         let hold = Hold()
-        let mic = SiriMicrophone { hold }
+        let mic = originalMicrophone { hold }
         mic.edge(down: true, destination: .virtualInput, product: RemoteMode.voiceModel.rawValue)
         hold.send(.level(0.82))
         XCTAssertEqual(mic.levels, [0.82])
@@ -153,7 +159,7 @@ final class SiriMicrophoneTests: XCTestCase {
     func testMeterOnlyMovesForCurrentHoldAndClearsOnReleaseOrFailure() {
         let first = Hold(), second = Hold()
         var holds = [first, second]
-        let mic = SiriMicrophone { holds.removeFirst() }
+        let mic = originalMicrophone { holds.removeFirst() }
         mic.edge(down: true, destination: .meter, product: RemoteMode.voiceModel.rawValue)
         XCTAssertEqual(first.destination, .meter)
         XCTAssertEqual(mic.status, .starting)
@@ -183,7 +189,7 @@ final class SiriMicrophoneTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let file = folder.appendingPathComponent("settings.json")
         let hold = Hold()
-        let mic = SiriMicrophone { hold }
+        let mic = originalMicrophone { hold }
         let model = GlideModel(settingsURL: file)
         model.microphone = mic
         model.config.assign(Assignment(.key(KeyChord(61))), to: .siri)
@@ -209,7 +215,7 @@ final class SiriMicrophoneTests: XCTestCase {
 
     func testMeterDropsStaleLevelBeforeTransportTimeout() {
         let hold = Hold()
-        let mic = SiriMicrophone { hold }
+        let mic = originalMicrophone { hold }
         mic.edge(down: true, destination: .meter, product: RemoteMode.voiceModel.rawValue)
         hold.send(.level(0.9))
         let cleared = expectation(description: "Missing frames return to silence")
@@ -225,13 +231,15 @@ final class SiriMicrophoneTests: XCTestCase {
 
     func testDisabledInvalidOrUnsupportedNeverStarts() {
         let hold = Hold()
-        let mic = SiriMicrophone { hold }
+        let mic = originalMicrophone { hold }
         mic.edge(down: true, destination: nil, product: RemoteMode.voiceModel.rawValue)
         mic.edge(down: true, destination: .virtualInput, product: nil)
-        for model in RemoteModel.allCases where model != RemoteMode.voiceModel && model != .a3592 {
-            XCTAssertNil(RemoteMode.testMicrophone.microphoneDestination(enabled: true, trusted: true, remote: model))
-            mic.edge(down: true, destination: .meter, product: model.rawValue)
-            mic.edge(down: true, destination: .virtualInput, product: model.rawValue)
+        for product in [-1, 0, 0x0267, 0x0317] {
+            mic.remoteChanged(RemoteIdentity(product: product, identifier: "fixture"))
+            mic.armReloadTest()
+            XCTAssertFalse(mic.reloadArmed)
+            mic.edge(down: true, destination: .meter, product: product)
+            mic.edge(down: true, destination: .virtualInput, product: product)
         }
         mic.edge(down: false, destination: .virtualInput, product: RemoteMode.voiceModel.rawValue)
         XCTAssertEqual(hold.starts, 0)
@@ -241,7 +249,7 @@ final class SiriMicrophoneTests: XCTestCase {
     func testQuickReleaseAndDelayedCallbacksCannotReopen() {
         let first = Hold(), second = Hold()
         var holds = [first, second]
-        let mic = SiriMicrophone { holds.removeFirst() }
+        let mic = originalMicrophone { holds.removeFirst() }
         mic.edge(down: true, destination: .virtualInput, product: RemoteMode.voiceModel.rawValue)
         mic.edge(down: true, destination: .virtualInput, product: RemoteMode.voiceModel.rawValue)
         XCTAssertEqual(first.starts, 1)
@@ -264,7 +272,7 @@ final class SiriMicrophoneTests: XCTestCase {
 
     func testMeterTimeoutStaysVisibleUntilNextArmedPress() {
         let hold = Hold()
-        let mic = SiriMicrophone { hold }
+        let mic = originalMicrophone { hold }
         let model = RemoteMode.voiceModel
         var report = RemoteReport(model: model)
         mic.onRelease = { _ = report.releaseSiri() }
@@ -295,7 +303,7 @@ final class SiriMicrophoneTests: XCTestCase {
         for requested in [false, true] {
             for inBand in [false, true] {
                 let hold = Hold()
-                let mic = SiriMicrophone { hold }
+                let mic = originalMicrophone { hold }
                 var releases = 0
                 mic.onRelease = { releases += 1 }
                 mic.edge(down: true, destination: .meter, product: RemoteMode.voiceModel.rawValue)
@@ -317,7 +325,7 @@ final class SiriMicrophoneTests: XCTestCase {
 
     func testWaveformRetainsOnlyRecentLevelsAndClearsOnNextPress() {
         let hold = Hold()
-        let mic = SiriMicrophone { hold }
+        let mic = originalMicrophone { hold }
         mic.edge(down: true, destination: .meter, product: RemoteMode.voiceModel.rawValue)
         hold.send(.requested)
         let levels = (0..<100).map { Double($0) / 100 }
@@ -335,7 +343,7 @@ final class SiriMicrophoneTests: XCTestCase {
 
     func testStreamReleaseAndFailure() {
         let hold = Hold()
-        let mic = SiriMicrophone { hold }
+        let mic = originalMicrophone { hold }
         var releases = 0
         mic.onRelease = { releases += 1 }
         mic.edge(down: true, destination: .virtualInput, product: RemoteMode.voiceModel.rawValue)

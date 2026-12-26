@@ -1,9 +1,10 @@
 import Foundation
 import GlideMicIPC
 
-/// One hold on a verified A3592. Never expose rows or identifiers to the client.
-struct A3592HelperStream {
+/// One hold on a verified clickpad remote. Never expose rows or identifiers to the client.
+struct ClickpadHelperStream {
     private let address: UInt64
+    private let modelNumber: String
     private var allowMissingAddress: Bool
     private var foreignLinks = Set<UInt16>()
     private var candidate: (link: UInt16, attribute: UInt16, seq: UInt16, count: Int)?
@@ -25,16 +26,18 @@ struct A3592HelperStream {
 
     var waitingForAudio: String {
         if frames > 0 { return "Opus decoding failed" }
-        if candidate != nil { return "Incomplete A3592 audio" }
-        if matched { return hasEnvelope ? "Unsupported A3592 audio" : "No A3592 audio" }
-        if received { return "No A3592 match" }
+        if candidate != nil { return "Incomplete \(modelNumber) audio" }
+        if matched { return hasEnvelope ? "Unsupported \(modelNumber) audio" : "No \(modelNumber) audio" }
+        if received { return "No \(modelNumber) match" }
         return sawBytes ? "No incoming packets" : "No PacketLogger output"
     }
 
-    init?(address: String, soleRemote: Bool = false) {
-        guard address.utf8.count <= 17, let mac = Self.mac(Array(address.utf8)[...]),
+    init?(address: String, product: Int, soleRemote: Bool = false) {
+        guard let modelNumber = ClickpadMicrophone.modelNumber(for: product),
+              address.utf8.count <= 17, let mac = Self.mac(Array(address.utf8)[...]),
               mac != 0, mac != 0xFFFFFFFFFFFF else { return nil }
         self.address = mac
+        self.modelNumber = modelNumber
         allowMissingAddress = soleRemote
     }
 

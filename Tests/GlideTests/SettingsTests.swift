@@ -87,6 +87,7 @@ final class SettingsTests: XCTestCase {
         XCTAssertNil(model.issue)
         XCTAssertTrue(model.config.pad.tapToClick)
         XCTAssertNil(model.config.microphoneEnabled)
+        XCTAssertTrue(model.config.enabledMicrophoneModels.isEmpty)
         XCTAssertEqual(model.config.assignment(.siri), .standard(.siri))
         XCTAssertEqual(model.config.assignment(.siri, app: "com.example.notes"), rightOption)
         XCTAssertEqual(model.config.assignment(.siri, app: "com.example.muted"), Assignment(.none))
@@ -106,14 +107,14 @@ final class SettingsTests: XCTestCase {
         let shortcut = Assignment(.key(KeyChord(61)))
         model.config.assign(shortcut, to: .siri, app: "com.example.notes")
         for remote in RemoteModel.allCases {
-            let supported = remote == .a1513 || remote == .a3592
+            XCTAssertEqual(model.config.microphoneEnabled(for: remote), remote == .a1513)
             XCTAssertEqual(model.config.assignment(.siri, remote: remote), .standard(.siri))
             XCTAssertEqual(model.config.assignment(.siri, app: "com.example.notes", remote: remote), shortcut)
             XCTAssertEqual(RemoteMode.normal.microphoneDestination(enabled: true, trusted: true, remote: remote),
-                           supported ? .virtualInput : nil)
+                           .virtualInput)
             XCTAssertEqual(RemoteMode.testMicrophone.microphoneDestination(enabled: false, trusted: false, remote: remote),
-                           supported ? .meter : nil)
-            XCTAssertEqual(RemoteMode.testMicrophone.sendsMapping(for: .siri, remote: remote), !supported)
+                           .meter)
+            XCTAssertFalse(RemoteMode.testMicrophone.sendsMapping(for: .siri, remote: remote))
         }
         XCTAssertNil(RemoteMode.normal.microphoneDestination(enabled: true, trusted: true, remote: nil))
         XCTAssertNil(RemoteMode.testMicrophone.microphoneDestination(enabled: true, trusted: true, remote: nil))
@@ -127,7 +128,10 @@ final class SettingsTests: XCTestCase {
         for trusted in [true, false] {
             XCTAssertEqual(mode.microphoneDestination(enabled: true, trusted: trusted), .virtualInput)
             XCTAssertNil(mode.microphoneDestination(enabled: false, trusted: trusted))
-            XCTAssertNil(mode.microphoneDestination(enabled: true, trusted: trusted, remote: .a2540))
+            for remote in RemoteModel.allCases {
+                XCTAssertEqual(mode.microphoneDestination(enabled: true, trusted: trusted, remote: remote), .virtualInput)
+                XCTAssertNil(mode.microphoneDestination(enabled: false, trusted: trusted, remote: remote))
+            }
             XCTAssertNil(RemoteMode.testButtons.microphoneDestination(enabled: true, trusted: trusted))
         }
         for input in Control.buttons {
@@ -155,17 +159,88 @@ final class SettingsTests: XCTestCase {
 
     func testMicOnlySelectionDoesNotClaimAnotherConnectedRemote() {
         let devices: [RemoteModel] = [.a2540, .a1513, .a1962]
-        let micOnly = RemoteReader.VoiceSelection(enabled: true, trusted: false, mode: .normal)
+        let micOnly = RemoteReader.VoiceSelection(enabled: [.a1513], trusted: false, mode: .normal)
         XCTAssertEqual(micOnly.products, [RemoteModel.a1513.rawValue])
         XCTAssertEqual(micOnly.ordered(devices) { $0.rawValue }, [.a1513])
         XCTAssertEqual(micOnly.ordered([RemoteModel.a2540]) { $0.rawValue }, [])
-        let full = RemoteReader.VoiceSelection(enabled: true, trusted: true, mode: .normal)
+        let full = RemoteReader.VoiceSelection(enabled: [.a1513], trusted: true, mode: .normal)
         XCTAssertEqual(full.ordered(devices) { $0.rawValue }, [.a1513, .a2540, .a1962])
         XCTAssertEqual(full.ordered([RemoteModel.a2540]) { $0.rawValue }, [.a2540])
         for trusted in [false, true] {
-            let off = RemoteReader.VoiceSelection(enabled: false, trusted: trusted, mode: .normal)
+            let off = RemoteReader.VoiceSelection(enabled: [], trusted: trusted, mode: .normal)
             XCTAssertEqual(off.ordered(devices) { $0.rawValue }, devices)
-            XCTAssertEqual(RemoteReader.VoiceSelection(enabled: true, trusted: trusted, mode: .testButtons), .normal)
+            XCTAssertEqual(RemoteReader.VoiceSelection(enabled: [.a1513], trusted: trusted, mode: .testButtons), .normal)
+        }
+    }
+
+    func testExistingMicrophoneConsentDoesNotExtendToAnotherModel() throws {
+        var config = Configuration()
+        config.microphoneEnabled = true
+        config.a3592AudioOptIn = true
+        let data = try JSONEncoder().encode(config)
+        var upgraded = try JSONDecoder().decode(Configuration.self, from: data)
+        XCTAssertEqual(upgraded.enabledMicrophoneModels, [.a1513, .a3592])
+        for remote in [RemoteModel.a1962, .a2540, .a2854] {
+            upgraded.setMicrophoneEnabled(true, for: remote)
+            let saved = try JSONEncoder().encode(upgraded)
+            upgraded = try JSONDecoder().decode(Configuration.self, from: saved)
+            XCTAssertEqual(upgraded.enabledMicrophoneModels, [.a1513, remote, .a3592])
+            upgraded.setMicrophoneEnabled(false, for: remote)
+            XCTAssertEqual(upgraded.enabledMicrophoneModels, [.a1513, .a3592])
+        }
+    }
+
+    func testMicrophoneOnlyReaderUsesExactModelsAndRestrictsMeterToTestedModel() {
+        let remotes = RemoteModel.allCases
+        let enabled: [RemoteModel] = [.a2540, .a2854]
+        let input = RemoteReader.VoiceSelection(enabled: enabled, trusted: false, mode: .normal)
+        XCTAssertEqual(input.products, enabled.map(\.rawValue))
+        XCTAssertEqual(input.ordered(remotes) { $0.rawValue }, enabled)
+        for remote in remotes {
+            let meter = RemoteReader.VoiceSelection(enabled: enabled, trusted: false, mode: .testMicrophone, testing: remote)
+            XCTAssertEqual(meter.products, [remote.rawValue])
+            XCTAssertEqual(meter.ordered(remotes) { $0.rawValue }, [remote])
+        }
+        let disconnected = RemoteReader.VoiceSelection(enabled: enabled, trusted: false, mode: .testMicrophone)
+        XCTAssertTrue(disconnected.products.isEmpty)
+        XCTAssertTrue(disconnected.ordered(remotes) { $0.rawValue }.isEmpty)
+    }
+
+    func testOptOutClearsOneReloadConsentAndUninstallClearsAll() throws {
+        final class UnusedHold: MicrophoneHold {
+            func start(_ destination: MicrophoneDestination, reloadBluetooth: Bool,
+                       event: @escaping (MicrophoneEvent) -> Void) { XCTFail("Unexpected audio capture") }
+            func stop() {}
+        }
+        let name = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { prefs.removePersistentDomain(forName: name) }
+        func makeMic() -> SiriMicrophone {
+            SiriMicrophone(preferences: prefs) { _ in UnusedHold() }
+        }
+        let model = GlideModel(settingsURL: file)
+        model.microphone = makeMic()
+        let devices = RemoteModel.allCases
+        for device in devices {
+            model.config.setMicrophoneEnabled(true, for: device)
+            model.microphone.remoteChanged(RemoteIdentity(product: device.rawValue, identifier: "fixture"))
+            XCTAssertFalse(model.microphone.reloadOnHold)
+            model.microphone.setReloadOnHold(true)
+            XCTAssertTrue(model.microphone.reloadOnHold)
+        }
+
+        model.config.setMicrophoneEnabled(false, for: .a2540)
+        model.config.setMicrophoneEnabled(true, for: .a2540)
+        let reopened = makeMic()
+        for device in devices {
+            reopened.remoteChanged(RemoteIdentity(product: device.rawValue, identifier: "fixture"))
+            XCTAssertEqual(reopened.reloadOnHold, device != .a2540)
+        }
+        MicrophoneLaunch.removal.reconcile(&model.config, componentsPresent: false)
+        let afterRemoval = makeMic()
+        for device in devices {
+            afterRemoval.remoteChanged(RemoteIdentity(product: device.rawValue, identifier: "fixture"))
+            XCTAssertFalse(afterRemoval.reloadOnHold)
         }
     }
 

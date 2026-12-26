@@ -4,7 +4,7 @@ import Security
 import XCTest
 @testable import GlideMicHelper
 
-final class A3592HelperStreamTests: XCTestCase {
+final class ClickpadHelperStreamTests: XCTestCase {
     private let address = "02:AA:BB:CC:DD:01"
     private let other = "02:AA:BB:CC:DD:02"
     private let zero = "00:00:00:00:00:00"
@@ -64,7 +64,7 @@ final class A3592HelperStreamTests: XCTestCase {
         let file = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".pklg")
         try fixture.write(to: file, options: .withoutOverwriting)
         defer { try? FileManager.default.removeItem(at: file) }
-        var parser = try XCTUnwrap(A3592HelperStream(address: address, soleRemote: true))
+        var parser = try XCTUnwrap(ClickpadHelperStream(address: address, product: 0x0316, soleRemote: true))
         var sequences: [UInt16] = []
         let task = Process()
         task.executableURL = URL(fileURLWithPath: root + "/Resources/packetlogger")
@@ -115,7 +115,7 @@ final class A3592HelperStreamTests: XCTestCase {
         return Data("Oct 09 08:53:21.000  \(mac)  \(handle) \(direction)  \(hex)   \r\n".utf8)
     }
 
-    private func read(_ input: Data, _ parser: inout A3592HelperStream) -> [UInt16] {
+    private func read(_ input: Data, _ parser: inout ClickpadHelperStream) -> [UInt16] {
         var sequences: [UInt16] = []
         parser.consume(input) {
             sequences.append($0.sequence)
@@ -124,19 +124,54 @@ final class A3592HelperStreamTests: XCTestCase {
         return sequences
     }
 
+    func testOnlyKnownClickpadProductsUseOpus() throws {
+        for product in [0x0266, 0x026D, 0x0313, 0x0317, 0, -1, 0x10316] {
+            XCTAssertFalse(ClickpadMicrophone.supports(product: product))
+            XCTAssertNil(ClickpadHelperStream(address: address, product: product, soleRemote: true))
+        }
+        for (product, model) in [(0x0314, "A2540"), (0x0315, "A2854"), (0x0316, "A3592")] {
+            XCTAssertTrue(ClickpadMicrophone.supports(product: product))
+            XCTAssertEqual(ClickpadMicrophone.modelNumber(for: product), model)
+            var parser = try XCTUnwrap(ClickpadHelperStream(address: address, product: product))
+            let frame = notification(1)
+            XCTAssertEqual(read(row(frame, mac: other), &parser), [])
+            XCTAssertEqual(parser.waitingForAudio, "No \(model) match")
+            var invalid = frame
+            invalid[12] = 0
+            XCTAssertEqual(read(row(invalid), &parser), [])
+            XCTAssertEqual(parser.waitingForAudio, "Unsupported \(model) audio")
+            XCTAssertEqual(read(row(frame), &parser), [1])
+        }
+    }
+
+    func testEveryClickpadModelRequiresSoleRemoteForRedactedAudio() throws {
+        for product in [0x0314, 0x0315, 0x0316] {
+            let first = row(notification(1), mac: zero) + row(notification(2), mac: zero)
+            let third = row(notification(3), mac: zero)
+            var multiple = try XCTUnwrap(ClickpadHelperStream(address: address, product: product))
+            XCTAssertEqual(read(first + third, &multiple), [])
+            var sole = try XCTUnwrap(ClickpadHelperStream(address: address, product: product, soleRemote: true))
+            XCTAssertEqual(read(first, &sole), [])
+            XCTAssertEqual(read(third, &sole), [3])
+            sole.requireAddress()
+            XCTAssertEqual(read(row(notification(4), mac: zero), &sole), [])
+            XCTAssertEqual(read(row(notification(4)), &sole), [4])
+        }
+    }
+
     func testRequiresExplicitIdentityAndValidConnection() throws {
         for invalid in ["", zero, "FFFFFFFFFFFF", "02:AA:BB-CC:DD:01", "02:AA:BB:CC:DD", "02AAggCCDD01"] {
-            XCTAssertNil(A3592HelperStream(address: invalid, soleRemote: true))
+            XCTAssertNil(ClickpadHelperStream(address: invalid, product: 0x0316, soleRemote: true))
         }
         for mac in [address, "02-aa-bb-cc-dd-01", "02aabbccdd01"] {
-            var parser = try XCTUnwrap(A3592HelperStream(address: mac))
+            var parser = try XCTUnwrap(ClickpadHelperStream(address: mac, product: 0x0316))
             XCTAssertEqual(read(row(notification(1), mac: "02-AA-BB-CC-DD-01", link: 0xEFF), &parser), [1])
         }
     }
 
     func testFeedStatusDistinguishesEmptyPartialAndUnmatchedInput() throws {
         XCTAssertEqual(PacketLoggerTerminal.arguments, ["convert", "-s", "-f", "ahdr"])
-        var parser = try XCTUnwrap(A3592HelperStream(address: address))
+        var parser = try XCTUnwrap(ClickpadHelperStream(address: address, product: 0x0316))
         XCTAssertEqual(read(Data(), &parser), [])
         XCTAssertEqual(parser.waitingForAudio, "No PacketLogger output")
         let frame = notification(1)
@@ -151,7 +186,7 @@ final class A3592HelperStreamTests: XCTestCase {
     }
 
     func testCaptureCanBeVerifiedIndependentlyOfAudio() throws {
-        var parser = try XCTUnwrap(A3592HelperStream(address: address, soleRemote: true))
+        var parser = try XCTUnwrap(ClickpadHelperStream(address: address, product: 0x0316, soleRemote: true))
         let ordinary: [UInt8] = [12, 0, 4, 0, 0x1B, 0x10, 0] + Array(repeating: 0, count: 9)
         XCTAssertEqual(read(row(ordinary, length: 1), &parser), [])
         XCTAssertEqual(parser.waitingForAudio, "No incoming packets")
@@ -163,7 +198,7 @@ final class A3592HelperStreamTests: XCTestCase {
     }
 
     func testForeignLinkCannotQualifyByRedactingItsAddress() throws {
-        var parser = try XCTUnwrap(A3592HelperStream(address: address, soleRemote: true))
+        var parser = try XCTUnwrap(ClickpadHelperStream(address: address, product: 0x0316, soleRemote: true))
         func split(_ seq: UInt16) -> Data {
             let frame = notification(seq)
             return row(Array(frame.prefix(27)), mac: zero) + row(Array(frame.dropFirst(27)), mac: zero, boundary: 1)
@@ -177,7 +212,7 @@ final class A3592HelperStreamTests: XCTestCase {
 
     func testSecondRemoteRevokesFallbackForEntireHold() throws {
         for count in 0...4 {
-            var parser = try XCTUnwrap(A3592HelperStream(address: address, soleRemote: true))
+            var parser = try XCTUnwrap(ClickpadHelperStream(address: address, product: 0x0316, soleRemote: true))
             for index in 0..<count {
                 let sequence = UInt16(index)
                 XCTAssertEqual(read(row(notification(sequence), mac: zero), &parser), index < 2 ? [] : [sequence])
@@ -196,7 +231,7 @@ final class A3592HelperStreamTests: XCTestCase {
     }
 
     func testAddressCannotChangeBetweenFragmentsOrDisagreeWithACL() throws {
-        var parser = try XCTUnwrap(A3592HelperStream(address: address, soleRemote: true))
+        var parser = try XCTUnwrap(ClickpadHelperStream(address: address, product: 0x0316, soleRemote: true))
         let frame = notification(1)
         let mismatched = String(decoding: row(frame), as: UTF8.self)
             .replacingOccurrences(of: "0x0042", with: "0x0043")
@@ -210,7 +245,7 @@ final class A3592HelperStreamTests: XCTestCase {
     }
 
     func testAddressAndAttributePinOnlyAfterCompleteValidAudio() throws {
-        var parser = try XCTUnwrap(A3592HelperStream(address: address))
+        var parser = try XCTUnwrap(ClickpadHelperStream(address: address, product: 0x0316))
         let frame = notification(1)
         XCTAssertEqual(parser.waitingForAudio, "No PacketLogger output")
         XCTAssertEqual(read(row(frame, direction: "SEND"), &parser), [])
@@ -231,7 +266,7 @@ final class A3592HelperStreamTests: XCTestCase {
     }
 
     func testUnpaddedVoiceHonorsBothDeclaredLengths() throws {
-        var parser = try XCTUnwrap(A3592HelperStream(address: address))
+        var parser = try XCTUnwrap(ClickpadHelperStream(address: address, product: 0x0316))
         var frame = Array(notification(7, attribute: 0x36).prefix(15))
         frame[0] = 11
         frame[11] = 4
@@ -241,7 +276,7 @@ final class A3592HelperStreamTests: XCTestCase {
     }
 
     func testLongEnvelopeAndRedactedAddressValidation() throws {
-        var parser = try XCTUnwrap(A3592HelperStream(address: address, soleRemote: true))
+        var parser = try XCTUnwrap(ClickpadHelperStream(address: address, product: 0x0316, soleRemote: true))
         for mac in [other, "invalid", "02:12:34", "FF:FF:FF:FF:FF:FF", "02-AA-BB-CC-DD-0Z"] {
             for i: UInt16 in 0...3 { XCTAssertEqual(read(row(notification(i), mac: mac), &parser), []) }
         }
@@ -251,7 +286,7 @@ final class A3592HelperStreamTests: XCTestCase {
     }
 
     func testRedactedRowsNeedSingleRemoteAndConsecutiveMatchingVoice() throws {
-        var parser = try XCTUnwrap(A3592HelperStream(address: address, soleRemote: true))
+        var parser = try XCTUnwrap(ClickpadHelperStream(address: address, product: 0x0316, soleRemote: true))
         func audio(_ seq: UInt16, _ link: UInt16 = 1, _ attr: UInt16 = 0x35) -> Data {
             row(notification(seq, attribute: attr), mac: zero, link: link)
         }
@@ -263,7 +298,7 @@ final class A3592HelperStreamTests: XCTestCase {
     }
 
     func testFragmentationInterleavingAndStaleContinuations() throws {
-        var parser = try XCTUnwrap(A3592HelperStream(address: address))
+        var parser = try XCTUnwrap(ClickpadHelperStream(address: address, product: 0x0316))
         let frame = notification(3)
         let start = row(Array(frame.prefix(27)), boundary: 0)
         let tail = row(Array(frame.dropFirst(27)), boundary: 1)
@@ -279,7 +314,7 @@ final class A3592HelperStreamTests: XCTestCase {
     }
 
     func testRejectsMalformedL2CAPAndInvalidACLLengthExceptions() throws {
-        var parser = try XCTUnwrap(A3592HelperStream(address: address))
+        var parser = try XCTUnwrap(ClickpadHelperStream(address: address, product: 0x0316))
         let frame = notification(1)
         for index in [0, 1, 2, 3, 4, 11, 12] {
             var invalid = frame
@@ -295,7 +330,7 @@ final class A3592HelperStreamTests: XCTestCase {
     }
 
     func testWrapRejectsReplayAndEndPermanentlyDiscardsPartials() throws {
-        var parser = try XCTUnwrap(A3592HelperStream(address: address))
+        var parser = try XCTUnwrap(ClickpadHelperStream(address: address, product: 0x0316))
         for sequence: UInt16 in [65535, 0, 2] {
             let frame = row(notification(sequence))
             XCTAssertEqual(read(frame + frame, &parser), [sequence])

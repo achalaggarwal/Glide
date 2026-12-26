@@ -52,7 +52,11 @@ On clickpad models (2nd generation or later), check each ring direction and the 
 
 The [microphone preview](Microphone/README.md) is part of the main Swift package. Run `swift test` for offline checks. Keep Bluetooth service signals, radio resets, audio service restarts and real device holds out of automated tests. Exercise the restart request only with a mock executor. Check that the first launch and installer return open Microphone, ordinary launches open Buttons and setup never changes the user’s microphone opt-in. Never submit device identifiers, live traces, audio or Apple tools.
 
-For a manual A3592 reload test, use the matching installed app and helper only when a Bluetooth interruption is safe. Check the Bluetooth service PID and start time before testing. Hold Siri until the virtual input is live, release and immediately repeat. Stop on any disconnect or cleanup error. Verify audio on each hold, mute on release, an unchanged service instance and no leftover `HCITraces` preference. In the local system log, PacketLogger’s XPC peer should disconnect before live HCI tracing switches off. If the service restarts, the 30-second startup guard must still reject a reload.
+For offline audio tests, cover A1513 Speex, A1962 Opus and its strict Speex fallback, and the shared clickpad Opus format for A2540, A2854 and A3592. Reject malformed packets and unrelated sources. Check that changing models never transfers microphone or reload consent.
+
+For a manual reload test, use the matching installed app and helper only when a Bluetooth interruption is safe. When testing an A1962, disconnect other first-generation remotes. Check the Bluetooth service PID and start time before testing. Try **Test with Reload…**, then **Test Again…**. Each requires confirmation. Choose **Stop Test** and explicitly enable both microphone switches for that model. Hold Siri until the virtual input is live, release and immediately repeat. Stop on any disconnect or cleanup error.
+
+Verify audio on each hold, mute on release, an unchanged service instance and no leftover `HCITraces` preference. In the local system log, PacketLogger’s XPC peer should disconnect before live HCI tracing switches off. Check this order on A1513 even when the release arrives in the audio stream. If the service restarts, the 30-second startup guard must still reject a reload.
 
 ## Prepare a release
 

@@ -34,22 +34,24 @@ final class RemoteReader {
     static let products = RemoteReport.products
 
     struct VoiceSelection: Equatable {
-        static let normal = VoiceSelection(enabled: false, trusted: true, mode: .normal)
+        static let normal = VoiceSelection(enabled: [], trusted: true, mode: .normal)
         private let preferred: [Int]
         let products: [Int]
 
-        init(enabled: Bool, trusted: Bool, mode: RemoteMode, clickpad: Bool = false, testing: RemoteModel? = nil) {
+        init(enabled: [RemoteModel], trusted: Bool, mode: RemoteMode, testing: RemoteModel? = nil) {
             let models: [RemoteModel]
             switch mode {
             case .testButtons: models = []
-            case .testMicrophone: models = [testing ?? .a1513]
-            case .normal: models = [.a1513, .a3592].filter { $0 == .a1513 ? enabled : clickpad }
+            case .testMicrophone: models = testing.map { [$0] } ?? []
+            case .normal: models = enabled
             }
             preferred = models.map(\.rawValue)
-            products = !trusted && !preferred.isEmpty ? preferred : RemoteReader.products
+            let microphoneOnly = !trusted && (mode == .testMicrophone || !preferred.isEmpty)
+            products = microphoneOnly ? preferred : RemoteReader.products
         }
 
         func ordered<Device>(_ devices: [Device], product: (Device) -> Int?) -> [Device] {
+            guard !products.isEmpty else { return [] }
             guard !preferred.isEmpty else { return devices }
             func supports(_ device: Device) -> Bool { product(device).map(preferred.contains) ?? false }
             let supported = devices.filter(supports)
@@ -133,6 +135,7 @@ final class RemoteReader {
 
     private func observe() {
         closeManager()
+        guard !voiceSelection.products.isEmpty else { return }
         // With only microphone access, leave other models entirely alone.
         let manager = Self.makeManager(products: voiceSelection.products)
         self.manager = manager

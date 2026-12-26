@@ -22,7 +22,7 @@ final class ClickpadVoiceTests: XCTestCase {
         for cancel in ["none", "close", "change", "shortcut"] {
             let first = Hold(), second = Hold()
             var holds = [first, second].makeIterator()
-            let mic = SiriMicrophone(makeClickpad: { _ in holds.next()! }, makeHold: { XCTFail(); return Hold() })
+            let mic = SiriMicrophone { _ in holds.next()! }
             mic.remoteChanged(remote)
             mic.armReloadTest()
             XCTAssertTrue(mic.reloadArmed)
@@ -38,16 +38,122 @@ final class ClickpadVoiceTests: XCTestCase {
             first.emit(.cleanup(true))
             XCTAssertFalse(mic.cleanupPending)
             mic.edge(down: true, destination: .meter, product: remote.product)
+            if cancel == "none" {
+                XCTAssertTrue(second.starts.isEmpty)
+                XCTAssertTrue(mic.canRepeatReloadTest)
+                mic.armReloadTest()
+                mic.edge(down: true, destination: .meter, product: remote.product)
+            }
             XCTAssertEqual(second.starts, [.meter])
-            XCTAssertFalse(second.reload)
+            XCTAssertEqual(second.reload, cancel == "none")
             mic.stop()
+        }
+    }
+
+    func testRepeatedConfirmedMeterTestsOnEveryMicrophone() {
+        for model in RemoteModel.allCases {
+            let device = RemoteIdentity(product: model.rawValue, identifier: "fixture")
+            let first = Hold(), second = Hold()
+            var holds = [first, second].makeIterator()
+            let mic = SiriMicrophone { selected in
+                XCTAssertEqual(selected, device)
+                return holds.next()!
+            }
+            mic.remoteChanged(device)
+            for hold in [first, second] {
+                mic.armReloadTest()
+                XCTAssertTrue(mic.reloadArmed)
+                mic.edge(down: true, destination: .meter, product: device.product)
+                XCTAssertEqual(hold.starts, [.meter])
+                XCTAssertTrue(hold.reload)
+                hold.emit(.requested)
+                hold.emit(.level(0.5))
+                if !model.hasClickpad { hold.emit(.released) }
+                else { mic.edge(down: false, destination: nil, product: nil) }
+                XCTAssertEqual(hold.stops, 1)
+                mic.armReloadTest()
+                XCTAssertFalse(mic.reloadArmed)
+                hold.emit(.cleanup(true))
+                mic.edge(down: true, destination: .meter, product: device.product)
+                XCTAssertTrue(mic.canRepeatReloadTest)
+                XCTAssertFalse(mic.cleanupPending)
+                XCTAssertEqual(mic.testFrames, 1)
+                XCTAssertFalse(mic.reloadOnHold)
+            }
+        }
+    }
+
+    func testFirstGenerationInBandReleaseQueuesOnlyStillHeldRepressAfterCleanExit() {
+        for model in [RemoteModel.a1513, .a1962] { verifyRepress(model) }
+    }
+
+    private func verifyRepress(_ model: RemoteModel) {
+        for outcome in ["held", "released", "failed"] {
+            let first = Hold(), second = Hold()
+            var holds = [first, second].makeIterator()
+            let mic = SiriMicrophone { _ in holds.next()! }
+            let device = RemoteIdentity(product: model.rawValue, identifier: "fixture")
+            var releases = 0
+            mic.onRelease = { releases += 1 }
+            mic.remoteChanged(device)
+            mic.setReloadOnHold(true)
+            func press() { mic.edge(down: true, destination: .virtualInput, product: device.product) }
+            press()
+            XCTAssertTrue(first.reload)
+            first.emit(.requested)
+            first.emit(.level(0.7))
+            first.emit(.released)
+            XCTAssertEqual(first.stops, 1)
+            XCTAssertEqual(mic.level, 0)
+            XCTAssertEqual(releases, 1)
+            press()
+            XCTAssertTrue(second.starts.isEmpty)
+            if outcome == "released" { mic.edge(down: false, destination: nil, product: nil) }
+            first.emit(.cleanup(outcome != "failed"))
+            first.emit(.cleanup(true))
+            XCTAssertEqual(second.starts, outcome == "held" ? [.virtualInput] : [])
+            XCTAssertEqual(second.reload, outcome == "held")
+            XCTAssertEqual(mic.cleanupFailed, outcome == "failed")
+            XCTAssertEqual(mic.reloadOnHold, outcome != "failed")
+            XCTAssertEqual(releases, 1)
+            mic.stop()
+        }
+    }
+
+    func testClickpadReloadAndDecoderFollowTheSelectedProduct() throws {
+        for model in RemoteModel.allCases where model.hasClickpad {
+            XCTAssertEqual(ClickpadMicrophone.modelNumber(for: model.rawValue), model.modelNumber)
+            let selected = RemoteIdentity(product: model.rawValue, identifier: "fixture")
+            let hold = Hold()
+            let mic = SiriMicrophone { device in
+                XCTAssertEqual(device, selected)
+                return hold
+            }
+            mic.remoteChanged(selected)
+            mic.setReloadOnHold(true)
+            for other in RemoteModel.allCases where other != model {
+                mic.edge(down: true, destination: .virtualInput, product: other.rawValue)
+                XCTAssertTrue(hold.starts.isEmpty)
+            }
+            mic.edge(down: true, destination: .virtualInput, product: model.rawValue)
+            XCTAssertEqual(hold.starts, [.virtualInput])
+            XCTAssertTrue(hold.reload)
+            mic.stop()
+            hold.emit(.cleanup(true))
+            let meter = try XCTUnwrap(RemoteVoiceStream(.meter, remote: model) {
+                XCTFail("A meter must not open the virtual device")
+                return nil
+            })
+            XCTAssertNil(meter.process(Data([0x00, 0xFF, 0xFE])))
+            guard case .level = meter.process(Data([0xB8, 0xFF, 0xFE])) else {
+                return XCTFail("No decoded \(model.modelNumber) level")
+            }
         }
     }
 
     private func repressDuringReloadCleanup() -> (SiriMicrophone, Hold, Hold) {
         let first = Hold(), second = Hold()
-        let mic = SiriMicrophone(makeClickpad: { _ in first.starts.isEmpty ? first : second },
-                                 makeHold: { XCTFail("A1513 path"); return Hold() })
+        let mic = SiriMicrophone { _ in first.starts.isEmpty ? first : second }
         mic.remoteChanged(remote)
         mic.setReloadOnHold(true)
         mic.edge(down: true, destination: .virtualInput, product: remote.product)
@@ -101,7 +207,7 @@ final class ClickpadVoiceTests: XCTestCase {
 
     func testCleanupFailureAfterReleaseBlocksFurtherTestsAndDoesNotCancelShortcuts() {
         let hold = Hold()
-        let mic = SiriMicrophone(makeClickpad: { _ in hold }, makeHold: { XCTFail(); return Hold() })
+        let mic = SiriMicrophone { _ in hold }
         var failures = 0
         mic.onCleanupFailure = { failures += 1 }
         mic.onStreamLost = { XCTFail("A3592 shortcuts must stay independent") }
@@ -142,7 +248,7 @@ final class ClickpadVoiceTests: XCTestCase {
     func testLostReplyAfterNonReloadCaptureBlocksRepressAndIgnoresLateSuccess() throws {
         for destination in [MicrophoneDestination.meter, .virtualInput] {
             let hold = Hold()
-            let mic = SiriMicrophone(makeClickpad: { _ in hold }, makeHold: { XCTFail(); return Hold() })
+            let mic = SiriMicrophone { _ in hold }
             mic.onStreamLost = { XCTFail("A3592 shortcut uses physical release") }
             mic.remoteChanged(remote)
             mic.edge(down: true, destination: destination, product: remote.product)
@@ -172,7 +278,7 @@ final class ClickpadVoiceTests: XCTestCase {
         }
     }
 
-    func testRegularReloadIsLocalExplicitAndExclusiveToA3592VirtualInput() throws {
+    func testRegularReloadIsLocalExplicitAndSpecificToSelectedModel() throws {
         let name = UUID().uuidString
         let prefs = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { prefs.removePersistentDomain(forName: name) }
@@ -180,7 +286,9 @@ final class ClickpadVoiceTests: XCTestCase {
         let first = Hold(), next = Hold(), meter = Hold(), gen1 = Hold(), final = Hold()
         var holds = [first, next, meter, final].makeIterator()
         func makeMic() -> SiriMicrophone {
-            SiriMicrophone(preferences: prefs, makeClickpad: { _ in holds.next()! }, makeHold: { gen1 })
+            SiriMicrophone(preferences: prefs) { device in
+                device.product == RemoteModel.a1513.rawValue ? gen1 : holds.next()!
+            }
         }
         let mic = makeMic()
         XCTAssertFalse(mic.reloadOnHold)
@@ -194,8 +302,9 @@ final class ClickpadVoiceTests: XCTestCase {
         first.emit(.cleanup(true))
         mic.setReloadOnHold(true)
         let relaunched = makeMic()
-        XCTAssertTrue(relaunched.reloadOnHold)
+        XCTAssertFalse(relaunched.reloadOnHold)
         relaunched.remoteChanged(remote)
+        XCTAssertTrue(relaunched.reloadOnHold)
         relaunched.edge(down: true, destination: .virtualInput, product: remote.product)
         XCTAssertTrue(next.reload)
         relaunched.edge(down: false, destination: nil, product: nil)
@@ -216,7 +325,9 @@ final class ClickpadVoiceTests: XCTestCase {
         relaunched.edge(down: false, destination: nil, product: nil)
         final.emit(.cleanup(false))
         XCTAssertFalse(relaunched.reloadOnHold)
-        XCTAssertFalse(makeMic().reloadOnHold)
+        let reopened = makeMic()
+        reopened.remoteChanged(remote)
+        XCTAssertFalse(reopened.reloadOnHold)
     }
 
     func testClickpadVoiceEnvelopesRejectShortAndUnrelatedReports() throws {
@@ -254,15 +365,15 @@ final class ClickpadVoiceTests: XCTestCase {
         XCTAssertTrue(saved.microphoneEnabled(for: .a3592))
         XCTAssertFalse(saved.microphoneEnabled(for: .a1513))
         XCTAssertEqual(saved.mappings, original)
-        let selection = RemoteReader.VoiceSelection(enabled: false, trusted: false, mode: .normal, clickpad: true)
+        let selection = RemoteReader.VoiceSelection(enabled: [.a3592], trusted: false, mode: .normal)
         XCTAssertEqual(selection.products, [0x0316])
-        let meter = RemoteReader.VoiceSelection(enabled: true, trusted: false, mode: .testMicrophone, testing: .a3592)
+        let meter = RemoteReader.VoiceSelection(enabled: [.a1513], trusted: false, mode: .testMicrophone, testing: .a3592)
         XCTAssertEqual(meter.products, [0x0316])
     }
 
     func testVirtualInputStartsBeforeDelayedSiriShortcutAndEndsOnPhysicalRelease() {
         let hold = Hold()
-        let mic = SiriMicrophone(makeClickpad: { _ in hold }, makeHold: { XCTFail("A1513 path"); return Hold() })
+        let mic = SiriMicrophone { _ in hold }
         let mode = RemoteMode.normal
         var config = Configuration()
         config.setMicrophoneEnabled(true, for: .a3592)
@@ -298,8 +409,7 @@ final class ClickpadVoiceTests: XCTestCase {
     func testRemoteChangeMutesPreviousHoldAndRejectsLateAudio() {
         let first = Hold()
         let second = Hold()
-        let mic = SiriMicrophone(makeClickpad: { $0 == self.remote ? first : second },
-                                 makeHold: { XCTFail("A1513 path"); return Hold() })
+        let mic = SiriMicrophone { $0 == self.remote ? first : second }
         mic.remoteChanged(remote)
         mic.edge(down: true, destination: .virtualInput, product: remote.product)
         first.emit(.level(0.4))
@@ -325,7 +435,7 @@ final class ClickpadVoiceTests: XCTestCase {
 
     func testClickpadFailureNeverCancelsAnIndependentShortcut() {
         let hold = Hold()
-        let mic = SiriMicrophone(makeClickpad: { _ in hold }, makeHold: { XCTFail("A1513 path"); return Hold() })
+        let mic = SiriMicrophone { _ in hold }
         mic.onStreamLost = { XCTFail("A clickpad timeout must leave the shortcut held until HID up") }
         mic.onRelease = { XCTFail("Only the physical button releases clickpad Siri") }
         mic.remoteChanged(remote)
@@ -365,7 +475,7 @@ final class ClickpadVoiceTests: XCTestCase {
     func testEarlyReleaseKeepsOnlyTheCurrentHoldsLastObservation() {
         let holds = [Hold(), Hold(), Hold()]
         var next = holds.makeIterator()
-        let mic = SiriMicrophone(makeClickpad: { _ in next.next()! }, makeHold: { XCTFail("A1513 path"); return Hold() })
+        let mic = SiriMicrophone { _ in next.next()! }
         mic.remoteChanged(remote)
         func press(_ hold: Hold) {
             mic.edge(down: true, destination: .meter, product: remote.product)
@@ -396,7 +506,7 @@ final class ClickpadVoiceTests: XCTestCase {
 
     func testMeterRequiresSelectedClickpadDeviceAndIgnoresLateFrames() {
         let hold = Hold()
-        let mic = SiriMicrophone(makeClickpad: { _ in hold }, makeHold: { XCTFail("A1513 path"); return Hold() })
+        let mic = SiriMicrophone { _ in hold }
         mic.edge(down: true, destination: .meter, product: remote.product)
         XCTAssertTrue(hold.starts.isEmpty)
         mic.remoteChanged(remote)

@@ -6,11 +6,11 @@ import Security
 extension RemoteSpeech.Stats {
     // Only a fixed diagnosis may cross XPC. Do not expose trace lines or
     // counts of other devices' activity to the client.
-    var waitingForAudio: String {
-        if frames > 0 { return "Speex decoding failed" }
-        if voiceReports > 0 { return "Unexpected A1513 audio" }
-        if startRequests > 0 { return "A1513 sent no audio" }
-        if received > 0 { return "No A1513 stream" }
+    func waitingForAudio(for model: String) -> String {
+        if frames > 0 { return "Audio decoding failed" }
+        if voiceReports > 0 { return "Unexpected \(model) audio" }
+        if startRequests > 0 { return "\(model) sent no audio" }
+        if received > 0 { return "No \(model) stream" }
         return "No Bluetooth audio"
     }
 }
@@ -125,7 +125,8 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
     private var sawOutput = false
     private typealias Parser = RemoteSpeech
     private var parser = Parser()
-    private var clickpad: A3592HelperStream?
+    private var firstGenerationModel = "A1513"
+    private var clickpad: ClickpadHelperStream?
     private var cancelRemoteMonitor: (() -> Void)?
 
     init(_ connection: NSXPCConnection, client: MicrophoneClient) {
@@ -148,9 +149,9 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
         }
     }
 
-    func begin(meter: Bool, clickpad: Bool, reloadBluetooth: Bool) {
+    func begin(meter: Bool, product: Int, reloadBluetooth: Bool) {
         guard client.claim(.hold) else { return }
-        Self.queue.async { self.start(meter: meter, a3592: clickpad, reloadBluetooth: reloadBluetooth) }
+        Self.queue.async { self.start(meter: meter, product: product, reloadBluetooth: reloadBluetooth) }
     }
     func disconnected() {
         client.close()
@@ -175,7 +176,7 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
             } else if let clickpad = self.clickpad {
                 if clickpad.frames == 0 { self.receiver?.pending(clickpad.waitingForAudio) }
             } else if self.parser.stats.frames == 0 {
-                self.receiver?.pending(self.parser.stats.waitingForAudio)
+                self.receiver?.pending(self.parser.stats.waitingForAudio(for: self.firstGenerationModel))
             }
             self.lease?.schedule(deadline: .now() + 1.5)
         }
@@ -186,19 +187,29 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
         return true
     }
 
-    private func start(meter: Bool, a3592: Bool, reloadBluetooth: Bool) {
+    private func start(meter: Bool, product: Int, reloadBluetooth: Bool) {
         guard !finished, checkClient() else { return }
         guard !Self.cleanupFailed else { fail(MeterDiagnostics.Result.cleanupFailed.message); return }
-        guard meter || a3592 || !reloadBluetooth else { fail("Reload unavailable for this input"); return }
+        let clickpadModel = ClickpadMicrophone.modelNumber(for: product)
+        guard product == 0x0266 || product == 0x026D || clickpadModel != nil else { fail("Unsupported microphone"); return }
         guard Self.active == nil else { fail("Microphone in use"); return }
         Self.active = self
-        if a3592 {
-            guard let endpoint = ClickpadMicrophone.find(),
-                  let selected = A3592HelperStream(address: endpoint.address, soleRemote: endpoint.soleRemote)
-            else { fail("No unique A3592 microphone"); return }
+        if let clickpadModel {
+            guard let endpoint = ClickpadMicrophone.find(product: product),
+                  let selected = ClickpadHelperStream(address: endpoint.address, product: product, soleRemote: endpoint.soleRemote)
+            else { fail("No unique \(clickpadModel) microphone"); return }
             clickpad = selected
             cancelRemoteMonitor = endpoint.monitorSoleRemote(on: Self.queue) { [weak self] in
                 self?.clickpad?.requireAddress()
+            }
+        } else if product == 0x026D {
+            guard let remote = SoleRemote.whiteRingRemote() else {
+                fail("Connect only one first-generation remote"); return
+            }
+            firstGenerationModel = "A1962"
+            parser = Parser(product: product)
+            cancelRemoteMonitor = remote.monitor(on: Self.queue) { [weak self] in
+                self?.fail("A1962 microphone source changed")
             }
         }
         let tool = URL(fileURLWithPath: MicrophoneIPC.logger)
@@ -207,18 +218,17 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
               Self.validAppleCode(framework, identifier: "com.apple.PacketDecoder") else {
             fail("Reinstall the audio helper"); return
         }
-        let needsOrderedStop = a3592 && reloadBluetooth
         if MicrophoneIPC.usesLiveDiagnostics(meter: meter) {
             guard checkClient(), let lifetime = client.beginDiagnostics() else { return }
-            let window = MeterWindow(lifetime: lifetime)
+            let window = MeterWindow(lifetime: lifetime, reloadBluetooth: reloadBluetooth)
             meterWindow = window
-            if needsOrderedStop {
+            if window.readerLifetime != nil {
                 // Stop the reader ahead of the child's independent hard deadline.
                 Self.queue.asyncAfter(deadline: .now() + .seconds(MeterWindow.limitSeconds - 1)) { [weak self] in
                     self?.fail(MeterDiagnostics.Result.expired.message)
                 }
             }
-            if let error = window.start(reloadBluetooth: reloadBluetooth, onEnd: { [weak self] message in
+            if let error = window.start(onEnd: { [weak self] message in
                 Self.queue.async { [weak self] in self?.fail(message) }
             }) {
                 fail(error); return
@@ -238,8 +248,7 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
             Self.queue.async { [weak self] in self?.fail("PacketLogger stopped") }
         }
         let descriptor: Int32
-        let lifetime = needsOrderedStop ? meterWindow?.lifetime : nil
-        do { descriptor = try PacketLoggerTerminal.start(task, stopBeforeCleanup: lifetime) }
+        do { descriptor = try PacketLoggerTerminal.start(task, stopBeforeCleanup: meterWindow?.readerLifetime) }
         catch { fail("PacketLogger failed to start"); return }
         process = task
         guard checkClient() else { close(descriptor); return }

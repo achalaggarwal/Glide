@@ -31,9 +31,9 @@ public enum MicrophoneIPC {
 @objc public protocol MicrophoneRequest {
     /// True means the restart was requested. Glide must still verify the input.
     func restartAudio(reply: @escaping (Bool) -> Void)
-    /// Both models use the same local capture session. The helper resolves
-    /// the device itself, and never accepts an address or packet from the app.
-    func begin(meter: Bool, clickpad: Bool, reloadBluetooth: Bool)
+    /// The helper validates the product and resolves the clickpad microphone
+    /// itself. No address or packet is accepted from the app.
+    func begin(meter: Bool, product: Int, reloadBluetooth: Bool)
     func renew()
     func end(reply: @escaping (Bool) -> Void)
 }

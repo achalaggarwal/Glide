@@ -109,7 +109,7 @@ struct MeterDiagnostics {
 }
 
 /// Closing the pipe lets the child remove its preference and reload Bluetooth.
-/// During setup we must close immediately. Once an A3592 reload has a reader,
+/// During setup we must close immediately. Once a guarded reload has a reader,
 /// let that reader detach first. Never depend on the capture queue for expiry.
 final class DiagnosticsLifetime {
     let pipe = Pipe()
@@ -167,13 +167,21 @@ final class MeterWindow {
     static let argument = "--meter-window"
     static let reloadArgument = "--meter-window-reload"
     private let task = Process()
-    let lifetime: DiagnosticsLifetime
+    private let lifetime: DiagnosticsLifetime
+    private let reloadBluetooth: Bool
     private let status = Pipe()
     private var running = false
 
-    init(lifetime: DiagnosticsLifetime) { self.lifetime = lifetime }
+    init(lifetime: DiagnosticsLifetime, reloadBluetooth: Bool) {
+        self.lifetime = lifetime
+        self.reloadBluetooth = reloadBluetooth
+    }
 
-    func start(reloadBluetooth: Bool, onEnd: @escaping (String) -> Void) -> String? {
+    // Whichever remote requested the reload, detach PacketLogger before the
+    // diagnostics child switches off tracing on the same Bluetooth service.
+    var readerLifetime: DiagnosticsLifetime? { reloadBluetooth ? lifetime : nil }
+
+    func start(onEnd: @escaping (String) -> Void) -> String? {
         task.executableURL = URL(fileURLWithPath: MicrophoneIPC.directory + "/GlideMicHelper")
         task.arguments = [reloadBluetooth ? Self.reloadArgument : Self.argument]
         task.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C"]

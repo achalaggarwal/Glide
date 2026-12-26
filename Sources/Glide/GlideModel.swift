@@ -11,7 +11,7 @@ enum RemoteMode {
     static let voiceModel = RemoteModel.a1513
 
     func microphoneDestination(enabled: Bool, trusted: Bool, remote: RemoteModel? = Self.voiceModel) -> MicrophoneDestination? {
-        guard remote == Self.voiceModel || remote == .a3592 else { return nil }
+        guard remote != nil else { return nil }
         switch self {
         case .testMicrophone: return .meter
         case .testButtons: return nil
@@ -24,7 +24,7 @@ enum RemoteMode {
     func sendsMapping(for input: Control, remote: RemoteModel? = Self.voiceModel) -> Bool {
         // Only the explicit meter test intercepts Siri. A normal press sends
         // its saved mapping independently of the virtual microphone gate.
-        self != .testButtons && !(self == .testMicrophone && input == .siri && (remote == Self.voiceModel || remote == .a3592))
+        self != .testButtons && !(self == .testMicrophone && input == .siri && remote != nil)
     }
 }
 
@@ -34,18 +34,18 @@ final class GlideModel: ObservableObject {
     @Published var config = Configuration() {
         didSet {
             if oldValue.pad != config.pad { touch.cancelStroke() }
-            if oldValue.a3592AudioOptIn == true && config.a3592AudioOptIn != true {
-                microphone.setReloadOnHold(false)
-            }
-            if oldValue.microphoneEnabled != config.microphoneEnabled ||
-                oldValue.a3592AudioOptIn != config.a3592AudioOptIn {
+            let previous = oldValue.enabledMicrophoneModels
+            if previous != config.enabledMicrophoneModels {
+                for model in previous where !config.microphoneEnabled(for: model) {
+                    microphone.clearReloadOnHold(for: model)
+                }
                 let enabled = config.microphoneEnabled(for: remoteModel)
                 if running && (!trusted || (!enabled && hasAudioOptIn)) {
                     restart()
                 } else {
                     reader.voiceSelection = voiceSelection
                     if !enabled && mode == .normal {
-                        if remoteModel == .a1513 && microphone.requested { cancelSiriMapping() }
+                        if remoteModel?.hasClickpad == false && microphone.requested { cancelSiriMapping() }
                         microphone.stop()
                     }
                 }
@@ -136,10 +136,9 @@ final class GlideModel: ObservableObject {
     private var deadline: DispatchWorkItem?
     private var retry: DispatchWorkItem?
     private var now: Double { ProcessInfo.processInfo.systemUptime }
-    private var hasAudioOptIn: Bool { config.microphoneEnabled == true || config.a3592AudioOptIn == true }
+    private var hasAudioOptIn: Bool { !config.enabledMicrophoneModels.isEmpty }
     private var voiceSelection: RemoteReader.VoiceSelection {
-        .init(enabled: config.microphoneEnabled == true, trusted: trusted, mode: mode,
-              clickpad: config.a3592AudioOptIn == true, testing: meterModel)
+        .init(enabled: config.enabledMicrophoneModels, trusted: trusted, mode: mode, testing: meterModel)
     }
 
     private var capturing: Bool {
@@ -173,7 +172,9 @@ final class GlideModel: ObservableObject {
     }
 
     func start() {
-        if config.a3592AudioOptIn != true && microphone.reloadOnHold { microphone.setReloadOnHold(false) }
+        for model in RemoteModel.allCases where !config.microphoneEnabled(for: model) {
+            microphone.clearReloadOnHold(for: model)
+        }
         trusted = AXIsProcessTrusted()
         frontApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
         reader.onConnection = { [weak self] id, error in

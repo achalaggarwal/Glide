@@ -26,7 +26,7 @@ struct AssignmentEditor: View {
         self.hasClickpad = model.hasClickpad
         _draft = State(initialValue: model.assignment(input, app: app))
         // Keep an open editor bound to the model for which consent was requested.
-        let remote = input == .siri ? model.microphoneRemote : nil
+        let remote = input == .siri ? model.remoteModel : nil
         _microphoneModel = State(initialValue: remote)
         _microphoneDraft = State(initialValue: remote.map { model.config.microphoneEnabled(for: $0) })
     }

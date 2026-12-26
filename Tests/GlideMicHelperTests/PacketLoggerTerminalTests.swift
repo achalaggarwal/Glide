@@ -18,6 +18,7 @@ final class PacketLoggerTerminalTests: XCTestCase {
     func testReleaseWaitsForActualChildExitBeforeReload() throws {
         // Stand in for PacketLogger with an idle reader on the same kind of PTY.
         let lifetime = DiagnosticsLifetime(grace: .seconds(2))
+        let window = MeterWindow(lifetime: lifetime, reloadBluetooth: true)
         let descriptor = lifetime.pipe.fileHandleForReading.fileDescriptor
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/cat")
@@ -27,7 +28,7 @@ final class PacketLoggerTerminalTests: XCTestCase {
             XCTAssertTrue(lifetime.closedCleanly)
             notified.fulfill()
         }
-        let master = try PacketLoggerTerminal.start(task, stopBeforeCleanup: lifetime)
+        let master = try PacketLoggerTerminal.start(task, stopBeforeCleanup: window.readerLifetime)
         defer { close(master) }
         lifetime.cancel()
         XCTAssertTrue(MeterWindow.mayActivate(descriptor: descriptor, deadline: .now() + 1))
@@ -36,6 +37,12 @@ final class PacketLoggerTerminalTests: XCTestCase {
         XCTAssertFalse(task.isRunning)
         XCTAssertTrue(lifetime.closedCleanly)
         wait(for: [notified], timeout: 1)
+    }
+
+    func testOnlyReloadWindowsDeferCleanupUntilTheReaderExits() {
+        let lifetime = DiagnosticsLifetime()
+        XCTAssertNil(MeterWindow(lifetime: lifetime, reloadBluetooth: false).readerLifetime)
+        XCTAssertTrue(MeterWindow(lifetime: lifetime, reloadBluetooth: true).readerLifetime === lifetime)
     }
 
     func testUnreadTerminalClosesBeforeWaitingForDiagnosticCleanup() throws {

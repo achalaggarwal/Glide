@@ -1,4 +1,5 @@
 import Foundation
+import GlideMicIPC
 
 /// One physical Siri hold. Never log PacketLogger output, including on errors.
 struct RemoteSpeech {
@@ -14,21 +15,34 @@ struct RemoteSpeech {
         var frames = 0
     }
     private(set) var stats = Stats()
+    // L2CAP length includes the ATT opcode and value handle.
+    private enum Format: UInt8 {
+        case speex = 85, opus = 104
+        var valueLength: Int { Int(rawValue) - 3 }
+    }
+    private let product: Int
     private var rows = PacketLoggerRows()
     private var fragment = [UInt8]()
-    private var assembling: UInt16?
-    private var speaker: UInt16?
+    private var assembling: (handle: UInt16, format: Format)?
+    private var speaker: (handle: UInt16, format: Format)?
+    private var lastSequence: UInt16?
     private var released = false
 
+    init(product: Int = 0x0266) { self.product = product }
+
     mutating func consume(_ block: Data, emit: (Event) -> Void) {
-        guard !released else { return }
+        guard !released, product == 0x0266 || product == 0x026D else { return }
         for byte in block {
             if byte == 10 { stats.lines += 1 }
-            guard let row = rows.append(byte, maxBytes: 93, named: true) else { continue }
+            guard let row = rows.append(byte, maxBytes: product == 0x026D ? 112 : 93, named: true) else { continue }
             let event: Event?
             switch row {
             case .send(let bytes?): event = parse(bytes, sent: true)
             case .receive(let bytes, _): event = parse(bytes, sent: false)
+            case .malformed, .overflow:
+                assembling = nil
+                fragment.removeAll()
+                continue
             default: continue
             }
             if let event {
@@ -42,6 +56,13 @@ struct RemoteSpeech {
         let boundary = bytes[1] >> 4
         let first = boundary == 0 || boundary == 2
         let body = bytes.dropFirst(4)
+        let handle = UInt16(bytes[0]) | UInt16(bytes[1] & 15) << 8
+        guard handle <= 0x0EFF else { return nil }
+        if !sent, assembling?.handle == handle,
+           boundary != 1 || bytes[3] != 0 || Int(bytes[2]) != body.count {
+            assembling = nil
+            fragment.removeAll()
+        }
         guard bytes[3] == 0 else { return nil }
         if sent {
             // Count only a Gen 1 ATT Write Request or Command to start voice.
@@ -52,40 +73,53 @@ struct RemoteSpeech {
             return nil
         }
 
-        // PacketLogger combines 27+27+27+8 bytes but retains the first
-        // fragment's ACL length. Allow this only on a complete A1513 report.
-        let voiceStart = first && body.starts(with: [85, 0, 4, 0, 0x1b, 0x23, 0, 0x10])
-        guard Int(bytes[2]) == body.count || (voiceStart && bytes[2] == 27 && body.count == 89) else { return nil }
+        // PacketLogger may retain the first fragment's ACL length when it
+        // combines a full 27+27+27+8 (Speex) or 4×27 (Opus) notification.
+        let format = Format(rawValue: bytes[4])
+        let voiceStart = first && format != nil && (format == .speex || product == 0x026D)
+            && body.starts(with: [bytes[4], 0, 4, 0, 0x1b, 0x23, 0, 0x10])
+        let joined = voiceStart && bytes[2] == 27 && body.count == Int(bytes[4]) + 4
+        guard Int(bytes[2]) == body.count || joined else { return nil }
         stats.received += 1
-        let handle = UInt16(bytes[0]) | UInt16(bytes[1] & 15) << 8
-        guard speaker == nil || handle == speaker else { return nil }
+        guard speaker == nil || handle == speaker?.handle else { return nil }
         switch boundary {
         case 0, 2:
-            if assembling == handle { assembling = nil; fragment.removeAll() }
-            if speaker == handle, bytes.count == 13,
+            if speaker?.handle == handle, bytes.count == 13,
                body.starts(with: [5, 0, 4, 0, 0x1b, 0x23, 0]),
                bytes[11] == 0x10 || (bytes[11] == 0 && bytes[12] & 0x10 == 0) {
                 return .released
             }
-            guard voiceStart else { return nil }
-            assembling = handle
+            guard voiceStart, let format, speaker == nil || speaker?.format == format else { return nil }
+            assembling = (handle, format)
             fragment = Array(body.dropFirst(7))
-        case 1 where assembling == handle:
+        case 1 where assembling?.handle == handle:
             fragment.append(contentsOf: body)
         default: return nil
         }
-        guard fragment.count >= 82 else { return nil }
+        guard let report = assembling, fragment.count >= report.format.valueLength else { return nil }
         assembling = nil
         defer { fragment.removeAll() }
-        guard fragment.count == 82 else { return nil }
+        guard fragment.count == report.format.valueLength else { return nil }
         stats.voiceReports += 1
-        // The A1513 may send up to 1.5 seconds of trailing audio on release.
-        // Its button mask is the only release signal while streaming.
-        guard fragment[1] & 0x10 != 0 else { return speaker == handle ? .released : nil }
-        guard fragment[72] == 70, fragment[73] == 0,
-              fragment[2] & 0xf8 == 0x30, fragment[47] & 0x0f == 0x0b else { return nil }
-        speaker = handle
+        // The button mask can be the only release signal. Discard any tail
+        // from a previous press until this press has a validated speaker.
+        guard fragment[1] & 0x10 != 0 else { return speaker?.handle == handle ? .released : nil }
+        let audio: Data
+        switch report.format {
+        case .speex:
+            guard fragment[72] == 70, fragment[73] == 0,
+                  fragment[2] & 0xf8 == 0x30, fragment[47] & 0x0f == 0x0b else { return nil }
+            audio = Data(fragment[2..<72])
+        case .opus:
+            // A1962 adds a report marker and button mask before the same
+            // 99-byte level, sequence, length and Opus envelope.
+            guard let packet = ClickpadVoicePacket(bytes: fragment.dropFirst(2)) else { return nil }
+            if let lastSequence, !(1...0x7FFF).contains(packet.sequence &- lastSequence) { return nil }
+            lastSequence = packet.sequence
+            audio = packet.opus
+        }
+        speaker = report
         stats.frames += 1
-        return .speech(Data(fragment[2..<72]))
+        return .speech(audio)
     }
 }

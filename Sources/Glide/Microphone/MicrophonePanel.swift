@@ -68,13 +68,6 @@ struct MicrophoneSetup {
     }
 }
 
-extension GlideModel {
-    var microphoneRemote: RemoteModel? {
-        guard let remote = remoteModel, remote == .a1513 || remote == .a3592 else { return nil }
-        return remote
-    }
-}
-
 struct MicrophoneSwitch: View {
     let label: String
     @Binding var enabled: Bool
@@ -115,23 +108,27 @@ struct MicrophonePanel: View {
     @State private var audioGeneration = 0
 
     private enum Confirmation: Hashable, Identifiable {
-        case restart, test(RemoteModel, reload: Bool), enable(RemoteModel), reloadOnHold, uninstall
+        case restart, test(RemoteModel, reload: Bool), enable(RemoteModel), reloadOnHold(RemoteModel), uninstall
         var id: Self { self }
     }
 
-    private var enabled: Bool { model.config.microphoneEnabled(for: model.microphoneRemote) }
+    private var enabled: Bool { model.config.microphoneEnabled(for: model.remoteModel) }
     private var testing: Bool { model.mode == .testMicrophone }
     private var ready: Bool {
-        model.microphoneRemote != nil && !model.paused && model.hidError == nil && model.windowVisible
+        model.remoteModel != nil && !model.paused && model.hidError == nil && model.windowVisible
     }
 
     private var canManage: Bool {
-        !openingInstaller && !testing && !restart.busy && !microphone.cleanupPending &&
+        !testing && canStartTest
+    }
+
+    private var canStartTest: Bool {
+        !openingInstaller && !restart.busy && !microphone.cleanupPending &&
             microphone.status != .starting && microphone.status != .live
     }
 
     private var testStatus: String {
-        if model.microphoneRemote == nil { return "Connect A1513 or A3592" }
+        if model.remoteModel == nil { return "Connect a Siri Remote" }
         if !testing && enabled && microphone.status == .live { return "Receiving audio" }
         return testing ? microphone.meterStatus : "Remote microphone"
     }
@@ -150,14 +147,18 @@ struct MicrophonePanel: View {
                             .foregroundStyle(monitoring && microphone.status == .live ? Color.green : .primary)
                         Spacer(minLength: 4)
                         if testing {
+                            if microphone.canRepeatReloadTest, let remote = model.remoteModel {
+                                Button("Test Again…") { confirmation = .test(remote, reload: true) }
+                                    .disabled(!ready || !canStartTest || microphone.cleanupFailed)
+                            }
                             Button("Stop Test") { model.endMicrophoneTest() }
                         } else {
                             Group {
                                 Button("Test with Reload…") {
-                                    if let remote = model.microphoneRemote { confirmation = .test(remote, reload: true) }
+                                    if let remote = model.remoteModel { confirmation = .test(remote, reload: true) }
                                 }
                                 Button("Test…") {
-                                    if let remote = model.microphoneRemote { confirmation = .test(remote, reload: false) }
+                                    if let remote = model.remoteModel { confirmation = .test(remote, reload: false) }
                                 }
                                 .buttonStyle(.borderedProminent)
                             }
@@ -171,7 +172,7 @@ struct MicrophonePanel: View {
             if setup.step == .getTools || setup.step == .install || setup.step == .repair {
                 card {
                     HStack {
-                        Label("Set Up Microphone · \(model.microphoneRemote?.modelNumber ?? "A1513 / A3592")",
+                        Label(model.remoteModel.map { "Set Up Microphone · \($0.modelNumber)" } ?? "Set Up Microphone",
                               systemImage: "mic").fontWeight(.medium)
                         Spacer()
                     }
@@ -230,7 +231,7 @@ struct MicrophonePanel: View {
             }
         }
         .onDisappear { model.endMicrophoneTest() }
-        .onChange(of: model.microphoneRemote) { _, _ in
+        .onChange(of: model.remoteModel) { _, _ in
             if confirmation != .restart && confirmation != .uninstall { confirmation = nil }
         }
         .task(id: setup.step) {
@@ -298,18 +299,19 @@ struct MicrophonePanel: View {
                     }
                 }
             }
-            if let remote = model.microphoneRemote, setup.available || enabled {
+            if let remote = model.remoteModel, setup.available || enabled {
                 Divider()
                 let unmute = Binding(get: { enabled }, set: {
-                    guard model.microphoneRemote == remote else { return }
+                    guard model.remoteModel == remote else { return }
                     if $0 { confirmation = .enable(remote) }
                     else { model.config.setMicrophoneEnabled(false, for: remote) }
                 })
                 MicrophoneSwitch(label: "Unmute while holding Siri", enabled: unmute, available: setup.available && ready)
                     .disabled(testing)
-                if remote == .a3592 && enabled {
+                if enabled {
                     let reload = Binding(get: { microphone.reloadOnHold }, set: { value in
-                        if value { confirmation = .reloadOnHold }
+                        guard model.remoteModel == remote else { return }
+                        if value { confirmation = .reloadOnHold(remote) }
                         else { microphone.setReloadOnHold(false) }
                     })
                     MicrophoneSwitch(label: "Reload Bluetooth settings on hold", enabled: reload,
@@ -425,22 +427,23 @@ struct MicrophonePanel: View {
             return Alert(title: Text(title),
                          message: Text(message),
                          primaryButton: .default(Text(reload ? "Test Once" : "Start Test")) {
-                             guard model.microphoneRemote == remote, ready, canManage, setup.canTest,
+                             guard model.remoteModel == remote, ready, canStartTest, setup.canTest,
+                                   !testing || (reload && microphone.canRepeatReloadTest),
                                    !microphone.cleanupFailed, !model.activity.held.contains(.siri) else { return }
                              model.mode = .testMicrophone
                              if reload { microphone.armReloadTest() }
                          }, secondaryButton: .cancel())
-        case .reloadOnHold:
-            return Alert(title: Text("Reload Bluetooth settings on each A3592 hold?"),
+        case .reloadOnHold(let remote):
+            return Alert(title: Text("Reload Bluetooth settings on each \(remote.modelNumber) hold?"),
                          message: Text("Glide will ask the running Bluetooth service to reload settings when you press and release Siri. Your shortcuts stay active. Apps using Glide Microphone can hear you while you hold Siri. \(MicrophoneSwitch.warning)"),
                          primaryButton: .destructive(Text("Enable")) {
-                             guard model.microphoneRemote == .a3592, enabled, ready, setup.available,
+                             guard model.remoteModel == remote, enabled, ready, setup.available,
                                    canManage, !model.activity.held.contains(.siri) else { return }
                              microphone.setReloadOnHold(true)
                          }, secondaryButton: .cancel())
         case .enable(let remote):
             return MicrophoneSwitch.confirmation(for: remote) {
-                guard model.microphoneRemote == remote, ready, !testing, setup.available else { return }
+                guard model.remoteModel == remote, ready, !testing, setup.available else { return }
                 model.config.setMicrophoneEnabled(true, for: remote)
             }
         }
@@ -452,13 +455,12 @@ extension SiriMicrophone {
         switch status {
         case .starting: return requested ? "Waiting for audio…" : "Siri pressed"
         case .live: return "Receiving audio"
-        case .failed("No A3592 match"): return "Bluetooth data · No A3592 match"
-        case .failed("No A3592 audio"): return "A3592 data · No audio"
         case .failed(let message): return message
         case .idle:
             if reloadArmed { return "Hold Siri to test reload" }
             if cleanupPending { return "Checking cleanup…" }
             if testFrames > 0 { return String(format: "%.2f s received", Double(testFrames) / 50) }
+            if canRepeatReloadTest { return "Test ended" }
             return "Hold Siri and speak"
         }
     }

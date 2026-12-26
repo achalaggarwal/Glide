@@ -4,9 +4,9 @@ Use your Siri Remote as a mouse and shortcut controller for your Mac. Glide live
 
 ## Download for macOS
 
-**[Download Glide 0.5.3 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.5.3/Glide-0.5.3-macOS.zip)** · [Install with Homebrew](#homebrew)
+**[Download Glide 0.5.4 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.5.4/Glide-0.5.4-macOS.zip)** · [Install with Homebrew](#homebrew)
 
-Build 19 adds **Launch at Login**. Turn it on in Settings to start Glide in the menu bar when you sign in. It’s off by default.
+Build 20 lets you test the microphone on all five Siri Remote models. On first-generation remotes, Glide now waits for PacketLogger to exit before restoring Bluetooth settings after a reload.
 
 Glide runs on Apple silicon and Intel Macs with macOS 14 or later. The fourth-generation Siri Remote (A3592) requires Apple silicon and macOS 27.2.1 or later.
 
@@ -18,7 +18,7 @@ Glide runs on Apple silicon and Intel Macs with macOS 14 or later. The fourth-ge
 
 The app is ad hoc signed. The optional installer is unsigned. Neither is notarized by Apple. macOS may block Glide on first launch. Review [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445) and only open software you trust.
 
-[Release notes](https://github.com/achalaggarwal/Glide/releases/tag/v0.5.3) · [App SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.3/Glide-0.5.3-macOS.zip.sha256) · [Source ZIP](https://github.com/achalaggarwal/Glide/releases/download/v0.5.3/Glide-0.5.3-source.zip) · [Source SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.3/Glide-0.5.3-source.zip.sha256)
+[Release notes](https://github.com/achalaggarwal/Glide/releases/tag/v0.5.4) · [App SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.4/Glide-0.5.4-macOS.zip.sha256) · [Source ZIP](https://github.com/achalaggarwal/Glide/releases/download/v0.5.4/Glide-0.5.4-source.zip) · [Source SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.4/Glide-0.5.4-source.zip.sha256)
 
 ### Homebrew
 
@@ -55,9 +55,9 @@ Uninstalling keeps your mappings. Add `--zap` to also remove your Glide mappings
 | Remote | Model | Support |
 | --- | --- | --- |
 | Siri Remote (1st generation) | A1513, black with no white ring around Menu | Controls and [experimental microphone](#original-siri-remote-microphone) |
-| Siri Remote (1st generation) | A1962, white ring around Menu | Controls only. Hardware validation pending |
-| Siri Remote (2nd generation) | A2540, Lightning | Controls only. Pairing and button input confirmed |
-| Siri Remote (3rd generation) | A2854, USB-C | Experimental controls only |
+| Siri Remote (1st generation) | A1962, white ring around Menu | Controls and [experimental microphone](#original-siri-remote-microphone). Hardware testing pending |
+| Siri Remote (2nd generation) | A2540, Lightning | Pairing and buttons confirmed. [Experimental microphone](#second--and-third-generation-microphones-a2540-and-a2854) |
+| Siri Remote (3rd generation) | A2854, USB-C | Experimental controls and [microphone](#second--and-third-generation-microphones-a2540-and-a2854) |
 | Siri Remote (4th generation) | A3592, USB-C and Find My | Pairing, buttons, pointer, ring and two-finger scrolling, and [hold-to-talk](#fourth-generation-siri-remote-microphone-a3592) tested on macOS 27.3. Requires [Apple silicon](https://support.apple.com/en-us/127255) and macOS 27.2.1 or later |
 | Apple Remote | Infrared models | Unsupported |
 
@@ -71,10 +71,14 @@ Hold Siri to speak through **Glide Microphone** and release to mute. Your assign
 
 **Experimental and off by default.** Each model has its own opt-in. Live capture uses system-wide Bluetooth diagnostics. Other Bluetooth traffic may be visible and devices may disconnect.
 
+Glide now tries Opus audio on the A1962, A2540 and A2854. Microphone support on these three models still needs hardware testing in Glide.
+
 1. Start on first launch or open **Microphone** later. If prompted, download Apple’s [Additional Tools for Xcode](https://developer.apple.com/download/all/?q=Additional%20Tools%20for%20Xcode) and keep the disk image mounted through setup. Glide needs PacketLogger from this image.
 2. Click **Quit & Install…**. Approve the audio helper and virtual microphone with a Mac administrator account. Reopen Glide from Applications.
 3. If the input is missing, Glide offers **Restart Audio**. It briefly interrupts calls, recordings and playback. Choose **Later** to wait for your next normal Mac restart.
-4. Connect your A1513 or A3592. Select **Glide Microphone** in the receiving app and enable **Microphone → Unmute while holding Siri**.
+4. Connect a supported remote. Select **Glide Microphone** in the receiving app and enable **Microphone → Unmute while holding Siri**.
+
+If **Microphone → Test…** reports **No PacketLogger output**, choose **Stop Test**. Try **Test with Reload…** when a Bluetooth interruption is safe. It authorizes one hold. Choose **Test Again…** to confirm another reload. For back-to-back holds, choose **Stop Test** and enable **Reload Bluetooth settings on hold** if only the reload test worked. Turning off unmute clears that model’s reload permission.
 
 To remove the helper, private PacketLogger copy and virtual driver, choose **Microphone → Uninstall…**. See [setup, privacy and removal](Microphone/README.md).
 
@@ -82,17 +86,19 @@ To remove the helper, private PacketLogger copy and virtual driver, choose **Mic
 
 **Hold-to-talk verified on Apple silicon with macOS 27.3.** In the build 17 hardware test, all ten consecutive holds decoded audio with **Reload Bluetooth settings on hold** enabled. The remote stayed connected and the Bluetooth service kept running. In build 13, a separate Core Audio client received audio through **Glide Microphone** during a normal Siri hold and confirmed silence after release. The assigned shortcut also fired. In build 12, **Test with Reload…** produced 351 decoded Opus frames (7.02 seconds). The Bluetooth service stayed running and the temporary diagnostic preference was absent after testing. No Bluetooth reset or Apple logging profile was used.
 
-If **Microphone → Test…** reports **No PacketLogger output**, try **Test with Reload…** when a Bluetooth interruption is safe. If only that test receives audio, enable **Reload Bluetooth settings on hold** for normal A3592 holds. Each enabled hold can interrupt Bluetooth devices.
+### Second- and third-generation microphones (A2540 and A2854)
 
-[SiriRemoteForge’s microphone notes](https://github.com/HOLODATA-COM/SiriRemoteForge/blob/main/mic/README.md) describe Opus on A2854. The [input handler](https://github.com/HOLODATA-COM/SiriRemoteForge/blob/main/app/RemoteInputHandler.swift) also requests input on Siri down. Glide limits this experimental request to the paired A3592’s matching microphone collection and waits up to ten seconds for the first frame while Siri remains down. It never opens a trace file or selects a built-in microphone.
+[SiriRemoteForge’s microphone notes](https://github.com/HOLODATA-COM/SiriRemoteForge/blob/main/mic/README.md) describe Opus on A2854. The [input handler](https://github.com/HOLODATA-COM/SiriRemoteForge/blob/main/app/RemoteInputHandler.swift) also requests input on Siri down. Glide limits this experimental request to the selected clickpad remote’s matching microphone collection and waits up to ten seconds for the first frame while Siri remains down. It never opens a trace file or selects a built-in microphone.
 
 The decoder accepts frames compatible with the [third-generation Opus format](https://github.com/azais-corentin/siri-remote#protocol-notes). An offline test sends mixed synthetic A1513 and A3592 packets through one Apple converter and checks that each parser selects its own frames.
 
 ### Original Siri Remote microphone
 
-The black **A1513** has a glass touch surface and no white ring around Menu. An earlier build delivered speech to a separate Core Audio client. Live capture and cleanup with build 19 remain unverified on this model.
+The black **A1513** has no white ring around Menu and uses Speex. The **A1962** has a white ring. [open-appleremote’s measurements](https://github.com/a-funk/open-appleremote/blob/main/docs/PROTOCOL.md#voice-opus-frames-cut-short-by-bluez-before-hidraw) and [iRemote’s hardware notes](https://github.com/jono-shaw/iRemote#hardware) identify its audio as Opus. Glide selects the codec from the first valid packet on each A1962 hold. It accepts Speex only if the packet matches the A1513 format. Connect just one first-generation remote when testing the A1962 so Glide can identify the audio source.
 
-On an Intel Mac running macOS 26.7.3, Bluetooth diagnostics reported **Bluetooth Profile Required**. This remains unresolved. **Test with Reload…** applies to one meter test on the A1513. Normal Siri holds never reload Bluetooth settings.
+In build 20, Glide waits for PacketLogger to exit before restoring Bluetooth settings after a guarded reload. This includes holds where the remote signals release in the audio stream. Repeated A1513 holds still need verification on Intel hardware.
+
+An earlier Intel test on macOS 26.7.3 reported **Bluetooth Profile Required**. Glide does not install a logging profile. **No PacketLogger output** means the converter produced no data to decode.
 
 ## Build from source
 
@@ -168,7 +174,7 @@ Select a row or click a button on the illustrated remote. A mapping can send a k
 **Shortcut help** — Click **?** in Settings or choose **Glide Help** from the menu bar. Keep the reference open while editing a button or swipe. The running version and build appear at the bottom of Help and in **About Glide**.
 
 - **Mission Control** — If Control + Up doesn’t work, choose **TV → Press → Open app, file or URL**, paste `/System/Applications/Mission Control.app` and click **Save**. Leave **Test** before trying the button.
-- **Push to talk** — for an app bound to Right Option, choose **Siri → Press → Modifier key → Right Option**. Leave **Hold** at **None**. Glide holds the key until you release Siri. Your dictation app uses its selected microphone. On the A1513 or A3592, you can select **Glide Microphone** and enable unmuting alongside Right Option.
+- **Push to talk** — for an app bound to Right Option, choose **Siri → Press → Modifier key → Right Option**. Leave **Hold** at **None**. Glide holds the key until you release Siri. Your dictation app uses its selected microphone. On a supported remote, you can select **Glide Microphone** and enable unmuting alongside Right Option.
 - **Press and hold** — a separate **Hold** assignment delays the short action until release. The long action starts at the configured threshold. Leave **Hold** at **None** for immediate key presses and dragging.
 - **Left and right modifiers** — select the side of Command, Option, Control or Shift. For a combination, use **Keyboard shortcut** and the L/R buttons. **Record** listens inside Glide. Stored shortcuts use physical key codes. Key names follow the US layout.
 - **Per-app mappings** — choose **All Apps → Add App…** to override a button for the foreground app. **Use All Apps** restores inheritance. An action keeps the original mapping until release, even when the foreground app changes.

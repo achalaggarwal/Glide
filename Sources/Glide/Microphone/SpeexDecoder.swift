@@ -1,7 +1,7 @@
 import Foundation
 import speex
 
-/// Stateful Speex wideband decoder for one A1513 voice stream.
+/// Stateful Speex wideband decoder for one first-generation voice stream.
 /// Feed its frames in order from one queue and recreate it on the next hold.
 final class SpeexDecoder {
     private let state: UnsafeMutableRawPointer

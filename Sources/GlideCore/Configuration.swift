@@ -96,23 +96,44 @@ public struct Configuration: Equatable, Codable {
         get { a1513AudioOptIn }
         set { a1513AudioOptIn = newValue }
     }
-    // Diagnostics require a separate opt-in for each model.
+    // Diagnostics require a separate opt-in for each model. Missing keys
+    // in an older settings file leave newly supported remotes muted.
+    private var a1962AudioOptIn: Bool?
+    private var a2540AudioOptIn: Bool?
+    private var a2854AudioOptIn: Bool?
     public var a3592AudioOptIn: Bool?
+
+    public var enabledMicrophoneModels: [RemoteModel] {
+        RemoteModel.allCases.filter { microphoneEnabled(for: $0) }
+    }
 
     public func microphoneEnabled(for remote: RemoteModel?) -> Bool {
         switch remote {
         case .a1513: a1513AudioOptIn == true
+        case .a1962: a1962AudioOptIn == true
+        case .a2540: a2540AudioOptIn == true
+        case .a2854: a2854AudioOptIn == true
         case .a3592: a3592AudioOptIn == true
-        default: false
+        case nil: false
         }
     }
 
     public mutating func setMicrophoneEnabled(_ enabled: Bool, for remote: RemoteModel) {
         switch remote {
         case .a1513: a1513AudioOptIn = enabled
+        case .a1962: a1962AudioOptIn = enabled
+        case .a2540: a2540AudioOptIn = enabled
+        case .a2854: a2854AudioOptIn = enabled
         case .a3592: a3592AudioOptIn = enabled
-        default: break
         }
+    }
+
+    public mutating func resetMicrophoneOptIns() {
+        a1513AudioOptIn = nil
+        a1962AudioOptIn = nil
+        a2540AudioOptIn = nil
+        a2854AudioOptIn = nil
+        a3592AudioOptIn = nil
     }
 
     public var holdSeconds = 0.4

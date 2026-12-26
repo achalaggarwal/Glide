@@ -30,9 +30,8 @@ enum GlideApp {
         }
         // The archive check must exit before starting the app or reading any devices.
         if CommandLine.arguments.contains("--verify-setup") {
-            guard SectionTab.allCases.contains(.microphone), Configuration().microphoneEnabled != true,
+            guard SectionTab.allCases.contains(.microphone), Configuration().enabledMicrophoneModels.isEmpty,
                   MicrophoneLaunch.offer.section == .microphone, MicrophoneLaunch.resume.section == .microphone,
-                  Configuration().a3592AudioOptIn != true,
                   let installer = MicrophoneInstaller.installer, let uninstaller = MicrophoneInstaller.uninstaller
             else { exit(EXIT_FAILURE) }
             for tool in [installer, uninstaller] {
@@ -56,10 +55,16 @@ enum GlideApp {
                 print(RemoteModel(rawValue: device.product)?.name ?? "Unknown Siri Remote",
                       String(format: "0x%04x", device.product))
                 print("Remote battery:", RemoteBattery.read(device)?.label ?? "unavailable")
-                if device.product == RemoteModel.a3592.rawValue {
-                    let endpoint = ClickpadMicrophone.find()
-                    print("A3592 audio HID:", endpoint != nil && endpoint?.identifier == device.identifier ? "present" : "unavailable")
-                    print("A3592 link filter:", endpoint?.soleRemote == true ? "single remote" : "address required")
+                if let model = RemoteModel(rawValue: device.product), model.hasClickpad {
+                    guard let endpoint = ClickpadMicrophone.find(product: device.product),
+                          endpoint.identifier == device.identifier else {
+                        print("\(model.modelNumber) audio HID: unavailable")
+                        continue
+                    }
+                    print("\(model.modelNumber) audio HID: present")
+                    print("\(model.modelNumber) input request:", ClickpadMicrophone.hasInputEnableReport(endpoint.device)
+                          ? "matching feature" : "unavailable")
+                    print("\(model.modelNumber) link filter:", endpoint.soleRemote ? "single remote" : "address required")
                 }
             }
             return

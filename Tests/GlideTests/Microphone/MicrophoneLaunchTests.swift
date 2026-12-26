@@ -28,8 +28,10 @@ final class MicrophoneLaunchTests: XCTestCase {
         let prefs = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { prefs.removePersistentDomain(forName: name) }
         var config = Configuration()
-        config.setMicrophoneEnabled(true, for: .a1513)
-        config.setMicrophoneEnabled(true, for: .a3592)
+        for model in RemoteModel.allCases {
+            config.setMicrophoneEnabled(true, for: model)
+        }
+        XCTAssertEqual(config.enabledMicrophoneModels, RemoteModel.allCases)
         config.assign(Assignment(.key(KeyChord(61))), to: .siri, app: "notes")
         let original = config
         MicrophoneLaunch.installerOpened(action: .uninstall, defaults: prefs)
@@ -41,8 +43,7 @@ final class MicrophoneLaunchTests: XCTestCase {
         MicrophoneLaunch.resume.reconcile(&config, componentsPresent: false)
         XCTAssertEqual(config, original)
         pending.reconcile(&config, componentsPresent: false)
-        XCTAssertFalse(config.microphoneEnabled(for: .a1513))
-        XCTAssertFalse(config.microphoneEnabled(for: .a3592))
+        XCTAssertTrue(config.enabledMicrophoneModels.isEmpty)
         XCTAssertEqual(config.mappings, original.mappings)
         XCTAssertEqual(MicrophoneLaunch.consume(defaults: prefs, bundled: true), .controls)
     }

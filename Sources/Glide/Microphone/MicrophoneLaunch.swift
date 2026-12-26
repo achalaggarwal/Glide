@@ -35,8 +35,7 @@ enum MicrophoneLaunch: Equatable {
     // on cancel and never resume a previous audio opt-in after removal.
     func reconcile(_ config: inout Configuration, componentsPresent: Bool) {
         guard self == .removal, !componentsPresent else { return }
-        config.microphoneEnabled = nil
-        config.a3592AudioOptIn = nil
+        config.resetMicrophoneOptIns()
     }
 
     var section: SectionTab { self == .controls ? .buttons : .microphone }
