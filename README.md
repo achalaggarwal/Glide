@@ -4,11 +4,11 @@ Use your Siri Remote as a mouse and shortcut controller for your Mac. Glide live
 
 ## Download for macOS
 
-**[Download Glide 0.5.2 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.5.2/Glide-0.5.2-macOS.zip)** · [Install with Homebrew](#homebrew)
+**[Download Glide 0.5.3 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.5.3/Glide-0.5.3-macOS.zip)** · [Install with Homebrew](#homebrew)
 
-Build 18 fixes a Bluetooth disconnect when you release Siri on the fourth-generation Siri Remote (A3592). Press and hold again right away to start your next recording.
+Build 19 adds **Launch at Login**. Turn it on in Settings to start Glide in the menu bar when you sign in. It’s off by default.
 
-Glide runs on Apple silicon and Intel Macs with macOS 14 or later. The fourth-generation Siri Remote (A3592) requires macOS 27.2.1 or later.
+Glide runs on Apple silicon and Intel Macs with macOS 14 or later. The fourth-generation Siri Remote (A3592) requires Apple silicon and macOS 27.2.1 or later.
 
 1. Unzip the download, move **Glide.app** to **Applications** and open it.
 2. Choose **Use Controls Only** or [set up the microphone](#microphone-setup).
@@ -18,7 +18,7 @@ Glide runs on Apple silicon and Intel Macs with macOS 14 or later. The fourth-ge
 
 The app is ad hoc signed. The optional installer is unsigned. Neither is notarized by Apple. macOS may block Glide on first launch. Review [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445) and only open software you trust.
 
-[Release notes](https://github.com/achalaggarwal/Glide/releases/tag/v0.5.2) · [App SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.2/Glide-0.5.2-macOS.zip.sha256) · [Source ZIP](https://github.com/achalaggarwal/Glide/releases/download/v0.5.2/Glide-0.5.2-source.zip) · [Source SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.2/Glide-0.5.2-source.zip.sha256)
+[Release notes](https://github.com/achalaggarwal/Glide/releases/tag/v0.5.3) · [App SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.3/Glide-0.5.3-macOS.zip.sha256) · [Source ZIP](https://github.com/achalaggarwal/Glide/releases/download/v0.5.3/Glide-0.5.3-source.zip) · [Source SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.3/Glide-0.5.3-source.zip.sha256)
 
 ### Homebrew
 
@@ -56,9 +56,9 @@ Uninstalling keeps your mappings. Add `--zap` to also remove your Glide mappings
 | --- | --- | --- |
 | Siri Remote (1st generation) | A1513, black with no white ring around Menu | Controls and [experimental microphone](#original-siri-remote-microphone) |
 | Siri Remote (1st generation) | A1962, white ring around Menu | Controls only. Hardware validation pending |
-| Siri Remote (2nd generation) | A2540, Lightning | Pairing and button input confirmed |
-| Siri Remote (3rd generation) | A2854, USB-C | Experimental |
-| Siri Remote (4th generation) | A3592, USB-C and Find My | Pairing, buttons, pointer, ring and two-finger scrolling, and [hold-to-talk](#fourth-generation-siri-remote-microphone-a3592) tested on macOS 27.3. Requires macOS 27.2.1 or later |
+| Siri Remote (2nd generation) | A2540, Lightning | Controls only. Pairing and button input confirmed |
+| Siri Remote (3rd generation) | A2854, USB-C | Experimental controls only |
+| Siri Remote (4th generation) | A3592, USB-C and Find My | Pairing, buttons, pointer, ring and two-finger scrolling, and [hold-to-talk](#fourth-generation-siri-remote-microphone-a3592) tested on macOS 27.3. Requires [Apple silicon](https://support.apple.com/en-us/127255) and macOS 27.2.1 or later |
 | Apple Remote | Infrared models | Unsupported |
 
 Glide matches the five Bluetooth product IDs in the macOS 27.3 Apple Bluetooth Remote driver. On Apple silicon running macOS 27.3, Glide identified a physical A3592 as `0x0316` in both the pairing broadcast and the connected HID button interface. See [Apple’s identification guide](https://support.apple.com/en-us/103233) and [Remote Buddy’s macOS support table](https://www.iospirit.com/products/remotebuddy/hardware/apple-siri-remote/).
@@ -90,7 +90,7 @@ The decoder accepts frames compatible with the [third-generation Opus format](ht
 
 ### Original Siri Remote microphone
 
-The black **A1513** has a glass touch surface and no white ring around Menu. An earlier build delivered speech to a separate Core Audio client. Live capture and cleanup with build 18 remain unverified on this model.
+The black **A1513** has a glass touch surface and no white ring around Menu. An earlier build delivered speech to a separate Core Audio client. Live capture and cleanup with build 19 remain unverified on this model.
 
 On an Intel Mac running macOS 26.7.3, Bluetooth diagnostics reported **Bluetooth Profile Required**. This remains unresolved. **Test with Reload…** applies to one meter test on the A1513. Normal Siri holds never reload Bluetooth settings.
 
@@ -113,6 +113,8 @@ The build script fetches the pinned CSpeex dependency and creates a locally sign
 4. Open **Test**. Press the buttons and slide a finger across the touch surface. Glide highlights each input and suppresses mapped actions while this tab is active. Skip Power to avoid putting the Mac to sleep. Return to **Buttons** to control the Mac.
 
 Close the window to keep Glide running in the menu bar. **Pause** releases the remote. To stop Glide entirely, choose **Quit Glide**.
+
+Check **Launch at Login** at the bottom of Settings to start Glide in the menu bar without opening the settings window. Uncheck it to stop automatic launches. Glide also reflects changes you make in System Settings.
 
 ### Previously paired with Apple TV?
 

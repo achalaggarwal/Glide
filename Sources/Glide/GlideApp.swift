@@ -8,6 +8,12 @@ import GlideMicIPC
 enum GlideApp {
     static let title = "Glide"
 
+    static func shouldShowSettings(launch: MicrophoneLaunch, event: NSAppleEventDescriptor?) -> Bool {
+        // Keep setup and installer returns visible even when macOS starts Glide.
+        guard launch == .controls, event?.eventID == kAEOpenApplication else { return true }
+        return event?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue != keyAELaunchedAsLogInItem
+    }
+
     static func versionLabel(info: [String: Any]? = Bundle.main.infoDictionary) -> String {
         let version = info?["CFBundleShortVersionString"] as? String
         let build = info?["CFBundleVersion"] as? String
@@ -79,6 +85,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var microphoneIndicator: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        let event = NSAppleEventManager.shared().currentAppleEvent
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(appChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         center.addObserver(self, selector: #selector(suspend), name: NSWorkspace.willSleepNotification, object: nil)
@@ -112,7 +119,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         model.start()
         timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in self?.model.checkAccess() }
         timer?.tolerance = 0.5
-        showSettings()
+        if GlideApp.shouldShowSettings(launch: launch, event: event) { showSettings() }
     }
 
     private func installMenus() {

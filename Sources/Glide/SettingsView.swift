@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 import GlideCore
@@ -28,6 +29,7 @@ struct SettingsView: View {
     @State private var hover: Control?
     @State private var pairing = false
     @State private var confirmRemove = false
+    @State private var loginItem = LaunchAtLogin()
     @State private var showClickpad = false
     @Environment(\.colorScheme) private var scheme
     private var color: Color { scheme == .dark ? Color(white: 0.19) : Color(white: 0.995) }
@@ -304,7 +306,14 @@ struct SettingsView: View {
             } else if section == .pad {
                 Button("Restore Trackpad Defaults") { model.config.pad = PadOptions() }.buttonStyle(.link)
             }
-            Spacer()
+            Spacer(minLength: 0)
+            Toggle("Launch at Login", isOn: Binding(get: { loginItem.isEnabled }, set: changeLoginItem))
+                .toggleStyle(.checkbox)
+                .fixedSize()
+                .onAppear { loginItem.refresh() }
+                .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                    loginItem.refresh()
+                }
             Button(action: showHelp) {
                 Image(systemName: "questionmark.circle").font(.system(size: 17)).frame(width: 26, height: 26)
             }
@@ -322,6 +331,18 @@ struct SettingsView: View {
                 Image(systemName: "ellipsis.circle").font(.system(size: 17)).frame(width: 26, height: 26)
             }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Glide menu")
         }.frame(height: 32)
+    }
+
+    private func changeLoginItem(_ enabled: Bool) {
+        do {
+            try loginItem.setEnabled(enabled)
+        } catch LaunchAtLogin.ChangeError.requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()
+        } catch LaunchAtLogin.ChangeError.unchanged {
+            model.issue = "macOS didn’t change Glide’s login setting."
+        } catch {
+            model.issue = "Couldn’t change Launch at Login. " + error.localizedDescription
+        }
     }
 
     private func openSettings(_ pane: String) {
