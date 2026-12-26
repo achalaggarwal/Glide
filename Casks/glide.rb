@@ -1,6 +1,6 @@
 cask "glide" do
-  version "0.5.1"
-  sha256 "2f273716b6a00dab95b9753761114d36516e975bd6258e0aff68ffa77892f9bf"
+  version "0.5.2"
+  sha256 "38f57e86f80b61cf4975334c2432564cb093c4786ec7e146e95baa090c66d55f"
 
   url "https://github.com/achalaggarwal/Glide/releases/download/v#{version}/Glide-#{version}-macOS.zip"
   name "Glide"
