@@ -1,6 +1,6 @@
 # Siri Remote microphone preview
 
-[Download Glide 0.5.1 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.5.1/Glide-0.5.1-macOS.zip) (build 15). If you already installed microphone support, [update the helper](#update-or-reinstall) to match the app.
+[Download Glide 0.5.2 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.5.2/Glide-0.5.2-macOS.zip) (build 18). If you already installed microphone support, [update the helper](#update-or-reinstall) to match the app.
 
 The A1513 and A3592 share one PacketLogger runtime, helper and virtual microphone. Each model has its own unmute switch. Choose **Use Controls Only** to skip setup. Open **Microphone** to return.
 

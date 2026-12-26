@@ -4,9 +4,9 @@ Use your Siri Remote as a mouse and shortcut controller for your Mac. Glide live
 
 ## Download for macOS
 
-**[Download Glide 0.5.1 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.5.1/Glide-0.5.1-macOS.zip)** · [Install with Homebrew](#homebrew)
+**[Download Glide 0.5.2 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.5.2/Glide-0.5.2-macOS.zip)** · [Install with Homebrew](#homebrew)
 
-Build 15 adds [Glide Help](#buttons) with eight keyboard shortcuts and a way to open Mission Control directly. Choose **About Glide** from the menu bar to check your version and build.
+Build 18 fixes a Bluetooth disconnect when you release Siri on the fourth-generation Siri Remote (A3592). Press and hold again right away to start your next recording.
 
 Glide runs on Apple silicon and Intel Macs with macOS 14 or later. The fourth-generation Siri Remote (A3592) requires macOS 27.2.1 or later.
 
@@ -18,7 +18,7 @@ Glide runs on Apple silicon and Intel Macs with macOS 14 or later. The fourth-ge
 
 The app is ad hoc signed. The optional installer is unsigned. Neither is notarized by Apple. macOS may block Glide on first launch. Review [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445) and only open software you trust.
 
-[Release notes](https://github.com/achalaggarwal/Glide/releases/tag/v0.5.1) · [App SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.1/Glide-0.5.1-macOS.zip.sha256) · [Source ZIP](https://github.com/achalaggarwal/Glide/releases/download/v0.5.1/Glide-0.5.1-source.zip) · [Source SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.1/Glide-0.5.1-source.zip.sha256)
+[Release notes](https://github.com/achalaggarwal/Glide/releases/tag/v0.5.2) · [App SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.2/Glide-0.5.2-macOS.zip.sha256) · [Source ZIP](https://github.com/achalaggarwal/Glide/releases/download/v0.5.2/Glide-0.5.2-source.zip) · [Source SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.2/Glide-0.5.2-source.zip.sha256)
 
 ### Homebrew
 
@@ -80,7 +80,7 @@ To remove the helper, private PacketLogger copy and virtual driver, choose **Mic
 
 ### Fourth-generation Siri Remote microphone (A3592)
 
-**Hold-to-talk verified on Apple silicon with macOS 27.3.** In build 13, a separate Core Audio client received audio through **Glide Microphone** during a normal Siri hold and confirmed silence after release. The assigned shortcut also fired. In build 12, **Test with Reload…** produced 351 decoded Opus frames (7.02 seconds). The Bluetooth service stayed running and the temporary diagnostic preference was absent after testing. No Bluetooth reset or Apple logging profile was used.
+**Hold-to-talk verified on Apple silicon with macOS 27.3.** In the build 17 hardware test, all ten consecutive holds decoded audio with **Reload Bluetooth settings on hold** enabled. The remote stayed connected and the Bluetooth service kept running. In build 13, a separate Core Audio client received audio through **Glide Microphone** during a normal Siri hold and confirmed silence after release. The assigned shortcut also fired. In build 12, **Test with Reload…** produced 351 decoded Opus frames (7.02 seconds). The Bluetooth service stayed running and the temporary diagnostic preference was absent after testing. No Bluetooth reset or Apple logging profile was used.
 
 If **Microphone → Test…** reports **No PacketLogger output**, try **Test with Reload…** when a Bluetooth interruption is safe. If only that test receives audio, enable **Reload Bluetooth settings on hold** for normal A3592 holds. Each enabled hold can interrupt Bluetooth devices.
 
@@ -90,7 +90,7 @@ The decoder accepts frames compatible with the [third-generation Opus format](ht
 
 ### Original Siri Remote microphone
 
-The black **A1513** has a glass touch surface and no white ring around Menu. An earlier build delivered speech to a separate Core Audio client. Live capture and cleanup with build 15 remain unverified on this model.
+The black **A1513** has a glass touch surface and no white ring around Menu. An earlier build delivered speech to a separate Core Audio client. Live capture and cleanup with build 18 remain unverified on this model.
 
 On an Intel Mac running macOS 26.7.3, Bluetooth diagnostics reported **Bluetooth Profile Required**. This remains unresolved. **Test with Reload…** applies to one meter test on the A1513. Normal Siri holds never reload Bluetooth settings.
 
