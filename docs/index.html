@@ -320,7 +320,7 @@ tbody td:last-child{padding-right:0}
         <h1>Control your Mac<br>with a Siri Remote.</h1>
         <p>Move the pointer, set shortcuts for each app, and hold Siri to talk. Glide runs in your Mac’s menu bar.</p>
         <div class="actions">
-          <a class="pill primary" href="https://github.com/achalaggarwal/Glide/releases/download/v0.5.2/Glide-0.5.2-macOS.zip"><svg class="apple" aria-hidden="true"><use href="#apple"/></svg>Download for Mac</a>
+          <a class="pill primary" href="https://github.com/achalaggarwal/Glide/releases/download/v0.5.3/Glide-0.5.3-macOS.zip"><svg class="apple" aria-hidden="true"><use href="#apple"/></svg>Download for Mac</a>
           <a class="pill soft" href="#homebrew"><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg>Homebrew</a>
         </div>
         <p class="requirements">Free and open source <span aria-hidden="true">·</span> macOS 14 or later</p>
@@ -395,6 +395,7 @@ tbody td:last-child{padding-right:0}
       <details name="features" id="menubar-controls">
         <summary><svg class="icon" aria-hidden="true"><use href="#menubar"/></svg>Manage it from the menu bar</summary>
         <div class="body">
+          <p>Check <b>Launch at Login</b> at the bottom of Settings to start Glide in the menu bar when you sign in. It’s off by default.</p>
           <p>Pause and resume control, reconnect the remote, swap trackpad modes or open Glide Help for common keyboard shortcuts. Glide watches for reconnections and shows battery and charging status when macOS provides them.</p>
           <p>In Settings, open <b>Test</b> to check the buttons and touch surface without triggering their assigned actions.</p>
         </div>
@@ -412,7 +413,7 @@ tbody td:last-child{padding-right:0}
         </div>
         <div id="mac-download">
           <p>Unzip the download and move <b>Glide.app</b> to Applications. Open Glide and choose <b>Use Controls Only</b> or <a href="#mic-setup">set up the microphone</a>.</p>
-          <a class="pill primary" href="https://github.com/achalaggarwal/Glide/releases/download/v0.5.2/Glide-0.5.2-macOS.zip"><svg class="apple" aria-hidden="true"><use href="#apple"/></svg>Download for Mac</a>
+          <a class="pill primary" href="https://github.com/achalaggarwal/Glide/releases/download/v0.5.3/Glide-0.5.3-macOS.zip"><svg class="apple" aria-hidden="true"><use href="#apple"/></svg>Download for Mac</a>
         </div>
         <div id="brew-panel">
           <p>Run these commands in Terminal with <a href="https://brew.sh/">Homebrew</a> installed. If you installed Glide manually, quit it and move the old app out of Applications first.</p>
@@ -424,7 +425,7 @@ tbody td:last-child{padding-right:0}
           <p>Open Glide from Applications. Choose <b>Use Controls Only</b> or <a href="#mic-setup">set up the microphone</a>.</p>
         </div>
         <p class="warning">If macOS blocks Glide, <a href="#opening">review the security warning</a>.</p>
-        <a class="version" href="https://github.com/achalaggarwal/Glide/releases/tag/v0.5.2">Release notes for 0.5.2 · Build 18 <svg class="icon" aria-hidden="true"><use href="#out"/></svg></a>
+        <a class="version" href="https://github.com/achalaggarwal/Glide/releases/tag/v0.5.3">Release notes for 0.5.3 · Build 19 <svg class="icon" aria-hidden="true"><use href="#out"/></svg></a>
       </div>
       <ol class="steps">
         <li><h3>Find your remote</h3><p>Choose <b>Pair… → Find Remote</b> and allow Bluetooth access. If Apple TV keeps reconnecting, temporarily unplug it and use the pairing walkthrough in Glide.</p></li>
@@ -444,11 +445,11 @@ tbody td:last-child{padding-right:0}
       <table aria-label="Siri Remote model support">
         <thead><tr><th scope="col">Generation</th><th scope="col">Model</th><th scope="col">Support</th></tr></thead>
         <tbody>
-          <tr><th scope="row">4th</th><td>A3592</td><td>Buttons, clickpad and microphone tested. Requires macOS 27.2.1 or later.</td></tr>
-          <tr><th scope="row">3rd</th><td>A2854</td><td>Experimental controls.</td></tr>
-          <tr><th scope="row">2nd</th><td>A2540</td><td>Pairing and buttons confirmed.</td></tr>
+          <tr><th scope="row">4th</th><td>A3592</td><td>Buttons, clickpad and microphone tested. Requires Apple silicon and macOS 27.2.1 or later.</td></tr>
+          <tr><th scope="row">3rd</th><td>A2854</td><td>Experimental controls only.</td></tr>
+          <tr><th scope="row">2nd</th><td>A2540</td><td>Controls only. Pairing and buttons confirmed.</td></tr>
           <tr><th scope="row">1st, white ring</th><td>A1962</td><td>Controls only. Hardware testing pending.</td></tr>
-          <tr><th scope="row">1st, black</th><td>A1513</td><td>Controls and experimental microphone. Audio is unverified on build 18.</td></tr>
+          <tr><th scope="row">1st, black</th><td>A1513</td><td>Controls and experimental microphone. Audio is unverified on build 19. The Intel Mac we tested reported <b>Bluetooth Profile Required</b>.</td></tr>
         </tbody>
       </table>
       <p class="note">On macOS 15, first-generation remotes need 15.4 or later. Infrared Apple Remotes aren’t supported. <a href="https://support.apple.com/en-us/103233">Identify your remote</a></p>
