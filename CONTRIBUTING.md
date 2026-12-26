@@ -52,6 +52,8 @@ On clickpad models (2nd generation or later), check each ring direction and the 
 
 The [microphone preview](Microphone/README.md) is part of the main Swift package. Run `swift test` for offline checks. Keep Bluetooth service signals, radio resets, audio service restarts and real device holds out of automated tests. Exercise the restart request only with a mock executor. Check that the first launch and installer return open Microphone, ordinary launches open Buttons and setup never changes the user’s microphone opt-in. Never submit device identifiers, live traces, audio or Apple tools.
 
+For a manual A3592 reload test, use the matching installed app and helper only when a Bluetooth interruption is safe. Check the Bluetooth service PID and start time before testing. Hold Siri until the virtual input is live, release and immediately repeat. Stop on any disconnect or cleanup error. Verify audio on each hold, mute on release, an unchanged service instance and no leftover `HCITraces` preference. In the local system log, PacketLogger’s XPC peer should disconnect before live HCI tracing switches off. If the service restarts, the 30-second startup guard must still reject a reload.
+
 ## Prepare a release
 
 Ship new features in the standard Glide app. Test their entry points in the downloaded build. Use runtime opt-in for features that need extra permissions or setup. Update the version and build in `Resources/Info.plist` and the download name in the README.

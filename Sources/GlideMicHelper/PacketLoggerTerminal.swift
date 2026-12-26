@@ -41,6 +41,38 @@ enum PacketLoggerTerminal {
     }
 }
 
+/// Dispatch owns each descriptor until its cancel handler runs. On macOS an
+/// unread PTY can keep a writer in exit until the master closes. Never block
+/// the readers' queue waiting for that exit ahead of the cancel handlers.
+final class PacketLoggerReaders {
+    private let queue: DispatchQueue
+    private let closed = DispatchGroup()
+    private var sources: [DispatchSourceRead] = []
+
+    init(queue: DispatchQueue) { self.queue = queue }
+
+    @discardableResult
+    func add(_ descriptor: Int32, onClose: @escaping () -> Void,
+             onRead: @escaping () -> Void) -> DispatchSourceRead {
+        let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
+        closed.enter()
+        source.setCancelHandler { [closed] in
+            onClose()
+            closed.leave()
+        }
+        source.setEventHandler(handler: onRead)
+        sources.append(source)
+        source.resume()
+        return source
+    }
+
+    func close(then completion: @escaping () -> Void) {
+        for source in sources { source.cancel() }
+        sources.removeAll()
+        closed.notify(queue: queue, execute: completion)
+    }
+}
+
 /// Classify only the converter's own startup errors. Never log a line or
 /// forward its contents to Glide. Standard error cannot reach either decoder.
 struct PacketLoggerStartup {

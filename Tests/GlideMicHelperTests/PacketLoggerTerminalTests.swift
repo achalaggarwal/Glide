@@ -38,6 +38,40 @@ final class PacketLoggerTerminalTests: XCTestCase {
         wait(for: [notified], timeout: 1)
     }
 
+    func testUnreadTerminalClosesBeforeWaitingForDiagnosticCleanup() throws {
+        let lifetime = DiagnosticsLifetime()
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/echo")
+        task.arguments = ["unread output"]
+        task.standardError = FileHandle.nullDevice
+        let master = try PacketLoggerTerminal.start(task, stopBeforeCleanup: lifetime)
+        // macOS can hold the child in exit while output remains unread on the PTY.
+        var input = pollfd(fd: master, events: Int16(POLLIN), revents: 0)
+        XCTAssertEqual(poll(&input, 1, 2000), 1)
+        XCTAssertNotEqual(input.revents & Int16(POLLIN), 0)
+
+        let queue = DispatchQueue(label: "Glide.Tests.Capture")
+        let readers = PacketLoggerReaders(queue: queue)
+        let finished = expectation(description: "Reader exited before the cleanup watchdog")
+        queue.async {
+            var closed = false
+            readers.add(master, onClose: {
+                XCTAssertEqual(close(master), 0)
+                closed = true
+            }, onRead: {})
+            lifetime.cancel()
+            readers.close {
+                XCTAssertTrue(closed)
+                let descriptor = lifetime.pipe.fileHandleForReading.fileDescriptor
+                XCTAssertEqual(MeterWindow.waitForEnd(descriptor: descriptor, deadline: .now() + 1), .ready)
+                XCTAssertTrue(lifetime.closedCleanly)
+                XCTAssertFalse(task.isRunning)
+                finished.fulfill()
+            }
+        }
+        wait(for: [finished], timeout: 2)
+    }
+
     func testCancelledSetupCannotLaunchAndFailedLaunchReleasesDiagnostics() {
         for cancelled in [true, false] {
             let lifetime = DiagnosticsLifetime()

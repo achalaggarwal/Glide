@@ -115,7 +115,8 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
         return connection.remoteObjectProxy as? MicrophoneEvents
     }
     private var finished = false
-    private var reader: DispatchSourceRead?
+    private let readers = PacketLoggerReaders(queue: CaptureSession.queue)
+    private let shutdown = DispatchGroup()
     private var errorReader: DispatchSourceRead?
     private var startup = PacketLoggerStartup()
     private var lease: DispatchSourceTimer?
@@ -159,7 +160,10 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
         client.close()
         Self.queue.async {
             self.stop(notifying: true)
-            reply(self.client.receivedHold && !Self.cleanupFailed)
+            // A disconnection or failure may have already started teardown.
+            self.shutdown.notify(queue: Self.queue) {
+                reply(self.client.receivedHold && !Self.cleanupFailed)
+            }
         }
     }
     func renew() {
@@ -239,16 +243,12 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
         catch { fail("PacketLogger failed to start"); return }
         process = task
         guard checkClient() else { close(descriptor); return }
-        let errorSource = DispatchSource.makeReadSource(fileDescriptor: errorFD, queue: Self.queue)
-        errorSource.setCancelHandler { try? errorFile.close() }
-        errorSource.setEventHandler { [weak self] in self?.readStartup(errorFD) }
-        errorReader = errorSource
-        errorSource.resume()
-        let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: Self.queue)
-        source.setCancelHandler { close(descriptor) }
-        source.setEventHandler { [weak self] in self?.readBlock(descriptor) }
-        reader = source
-        source.resume()
+        errorReader = readers.add(errorFD, onClose: { try? errorFile.close() }) { [weak self] in
+            self?.readStartup(errorFD)
+        }
+        readers.add(descriptor, onClose: { close(descriptor) }) { [weak self] in
+            self?.readBlock(descriptor)
+        }
 
         let timer = DispatchSource.makeTimerSource(queue: Self.queue)
         timer.setEventHandler { [weak self] in self?.fail("Microphone timed out") }
@@ -299,25 +299,27 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
     private func stop(notifying: Bool = false) {
         guard !finished else { return }
         finished = true
+        shutdown.enter()
         client.close()
-        if Self.active === self { Self.active = nil }
         lease?.cancel()
-        reader?.cancel()
-        errorReader?.cancel()
         startup = PacketLoggerStartup()
         parser = Parser()
         cancelRemoteMonitor?()
         cancelRemoteMonitor = nil
         clickpad = nil
         if let process, process.isRunning { process.terminate() }
-        process = nil
-        if meterWindow?.stop() == false { Self.cleanupFailed = true }
-        meterWindow = nil
-        // Give the app time to receive the final event and close its end.
-        // The reader and the child have already stopped.
-        if notifying {
-            Self.queue.asyncAfter(deadline: .now() + 0.5) { self.connection.invalidate() }
-        } else { connection.invalidate() }
+        // Closing the PTY lets PacketLogger finish exiting even with unread
+        // output. Keep this session active until the child confirms cleanup.
+        readers.close { [self] in
+            if meterWindow?.stop() == false { Self.cleanupFailed = true }
+            meterWindow = nil
+            process = nil
+            if Self.active === self { Self.active = nil }
+            shutdown.leave()
+            if notifying {
+                Self.queue.asyncAfter(deadline: .now() + 0.5) { self.connection.invalidate() }
+            } else { connection.invalidate() }
+        }
     }
 
     private static func validAppleCode(_ url: URL, identifier: String) -> Bool {

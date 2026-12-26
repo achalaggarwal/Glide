@@ -205,7 +205,11 @@ final class MeterWindow {
         lifetime.cancel()
         // Serialize cleanup before accepting another Siri press.
         task.waitUntilExit()
-        if !lifetime.closedCleanly || task.terminationReason != .exit ||
+        if !lifetime.closedCleanly {
+            Logger(subsystem: MicrophoneIPC.service, category: "Meter").error("PacketLogger exit timed out before Bluetooth cleanup")
+            return false
+        }
+        if task.terminationReason != .exit ||
             MeterDiagnostics.Result(rawValue: UInt8(clamping: task.terminationStatus)) == nil ||
             task.terminationStatus == Int32(MeterDiagnostics.Result.cleanupFailed.rawValue) {
             Logger(subsystem: MicrophoneIPC.service, category: "Meter").error("Bluetooth diagnostic cleanup failed")

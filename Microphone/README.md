@@ -8,6 +8,8 @@ The A1513 and A3592 share one PacketLogger runtime, helper and virtual microphon
 
 **Build 13 virtual input test** — An independent Core Audio client bound to Glide’s device UID observed initial silence, a 1.58-second open gate, 1.12 seconds of active audio blocks and 1.25 seconds of silence after the gate closed. The first signal arrived about 0.44 seconds after the gate opened in this trial. The user confirmed the assigned keyboard shortcut fired. The client measured levels only. Speech intelligibility and sustained recording quality were not evaluated.
 
+**Build 17 A3592 repeat test** — On one Apple silicon Mac running macOS 27.3, the Bluetooth service had crashed seven times on Siri button release while removing the PacketLogger connection. Tracing switched off before or in the same millisecond as the disconnect in all seven cases. With build 17 and reload enabled, all ten consecutive virtual input holds decoded audio. PacketLogger detached before tracing switched off each time. The service PID and start time stayed unchanged, the remote stayed connected and the temporary preference was absent afterward. The shortest interval from mute to the next helper request was 692 ms.
+
 **A1513 on Intel** — On macOS 26.7.3, the Bluetooth service refused live capture with **Bluetooth Profile Required**. This issue remains unresolved. **Test with Reload…** can request one settings reload for the meter. A successful meter test alone cannot confirm normal A1513 holds, which never reload Bluetooth settings. Glide does not install a logging profile.
 
 ## Before you test
@@ -35,7 +37,9 @@ The on-demand helper accepts the exact app build packaged with it. Each confirme
 
 For the A3592, Glide checks that the audio interface matches the paired button device. During an enabled or test hold, the app sends a single experimental input-enable byte only to the matching microphone feature report. It allows up to ten seconds for the first frame. Releasing Siri cancels the wait. The helper pins the Bluetooth link and ATT attribute for the hold. When PacketLogger redacts the address, only a single connected Siri Remote and three consecutive matching Opus envelopes qualify. This fallback infers the source from packet structure and sequence numbers. If another wireless Siri Remote connects, Glide requires the selected remote’s address for the rest of the hold. The A1513 keeps its own control report and Speex decoder. Neither path substitutes the Mac’s microphone.
 
-After a capture request, Glide waits for the same helper session to confirm cleanup before accepting another microphone hold. This applies with or without a reload. A quick second press can still run its normal shortcut. If the reply fails or times out, Glide pauses microphone capture and clears the A3592 reload opt-in. Stop testing and check Bluetooth diagnostic preferences.
+Glide mutes on release and waits for the same helper session to confirm cleanup before starting another capture. If the reply fails or times out, Glide pauses microphone capture and clears the A3592 reload opt-in. Stop testing and check Bluetooth diagnostic preferences.
+
+With **Reload Bluetooth settings on hold** enabled, the A3592 helper closes the reader and waits for PacketLogger to exit before reloading settings on release. If you press Siri again during cleanup, your shortcut keeps its usual timing. The microphone starts once cleanup succeeds, provided you’re still holding Siri on the same remote. Releasing before then cancels the new request.
 
 Only confirming **Restart Audio** requests a Core Audio restart. The helper permits one attempt per helper process and refuses it during active capture or Bluetooth diagnostics. The installer and ordinary launches never restart audio automatically.
 

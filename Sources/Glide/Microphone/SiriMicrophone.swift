@@ -45,7 +45,7 @@ final class CleanupReceipt {
 }
 
 /// Called on the main run loop. A new hold owns its own decoder, transport,
-/// output and cancellation. A late callback can never re-arm a subsequent press.
+/// output and cancellation. Only the matching cleanup receipt can unblock a press.
 final class SiriMicrophone: ObservableObject {
     enum Status: Equatable { case idle, starting, live, failed(String) }
     @Published private(set) var status = Status.idle
@@ -55,6 +55,7 @@ final class SiriMicrophone: ObservableObject {
     @Published private(set) var requested = false
     @Published private(set) var reloadArmed = false
     @Published private var pendingCleanup: UUID?
+    private var deferredInput: RemoteIdentity?
     var cleanupPending: Bool { pendingCleanup != nil }
     @Published private(set) var cleanupFailed = false
     @Published private(set) var reloadOnHold = false
@@ -92,6 +93,7 @@ final class SiriMicrophone: ObservableObject {
                   !cleanupFailed, !cleanupPending else { return }
             preferences?.set("confirmed", forKey: Self.reloadKey)
         } else {
+            deferredInput = nil
             preferences?.removeObject(forKey: Self.reloadKey)
         }
         reloadOnHold = enabled
@@ -120,6 +122,9 @@ final class SiriMicrophone: ObservableObject {
     }
 
     func edge(down: Bool, destination: MicrophoneDestination?, product: Int?) {
+        // HID only sends transitions. An up, even with no active capture,
+        // must cancel a down that arrived during the previous cleanup.
+        deferredInput = nil
         guard down, let destination, let product else {
             if current != nil {
                 if down { stop() } else { finishPress() }
@@ -131,7 +136,10 @@ final class SiriMicrophone: ObservableObject {
             ? reloadArmed : product == RemoteModel.a3592.rawValue && reloadOnHold)
         reloadArmed = false
         guard !cleanupFailed else { status = .failed("Check Bluetooth diagnostic settings"); return }
-        guard !cleanupPending else { return }
+        if cleanupPending {
+            if destination == .virtualInput && reload { deferredInput = selected }
+            return
+        }
         let clickpad = product == RemoteModel.a3592.rawValue
         let hold: MicrophoneHold
         if clickpad {
@@ -170,7 +178,13 @@ final class SiriMicrophone: ObservableObject {
             if case .cleanup(let ok) = event {
                 guard self.pendingCleanup == press else { return }
                 self.pendingCleanup = nil
-                guard !ok, !self.cleanupFailed else { return }
+                if ok {
+                    if let device = self.deferredInput, self.selected == device, self.reloadOnHold {
+                        self.edge(down: true, destination: .virtualInput, product: device.product)
+                    }
+                    return
+                }
+                guard !self.cleanupFailed else { return }
                 self.cleanupFailed = true
                 self.reloadArmed = false
                 self.setReloadOnHold(false)
@@ -223,6 +237,7 @@ final class SiriMicrophone: ObservableObject {
     }
 
     func stop() {
+        deferredInput = nil
         let hold = current
         current = nil
         hold?.stop()

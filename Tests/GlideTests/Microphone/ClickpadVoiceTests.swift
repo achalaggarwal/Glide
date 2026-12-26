@@ -44,6 +44,61 @@ final class ClickpadVoiceTests: XCTestCase {
         }
     }
 
+    private func repressDuringReloadCleanup() -> (SiriMicrophone, Hold, Hold) {
+        let first = Hold(), second = Hold()
+        let mic = SiriMicrophone(makeClickpad: { _ in first.starts.isEmpty ? first : second },
+                                 makeHold: { XCTFail("A1513 path"); return Hold() })
+        mic.remoteChanged(remote)
+        mic.setReloadOnHold(true)
+        mic.edge(down: true, destination: .virtualInput, product: remote.product)
+        XCTAssertTrue(first.reload)
+        mic.edge(down: false, destination: .virtualInput, product: remote.product)
+        mic.edge(down: true, destination: .virtualInput, product: remote.product)
+        XCTAssertEqual(first.stops, 1)
+        XCTAssertTrue(mic.cleanupPending)
+        XCTAssertTrue(second.starts.isEmpty)
+        return (mic, first, second)
+    }
+
+    func testHeldRepressStartsOnceAfterMatchingCleanup() {
+        let (mic, first, second) = repressDuringReloadCleanup()
+        first.emit(.cleanup(true))
+        first.emit(.cleanup(true))
+        first.emit(.cleanup(false))
+        XCTAssertEqual(second.starts, [.virtualInput])
+        XCTAssertTrue(second.reload)
+        XCTAssertTrue(mic.cleanupPending)
+        XCTAssertFalse(mic.cleanupFailed)
+        mic.edge(down: false, destination: .virtualInput, product: remote.product)
+        XCTAssertEqual(second.stops, 1)
+        second.emit(.cleanup(true))
+        XCTAssertFalse(mic.cleanupPending)
+    }
+
+    func testFailedCleanupDiscardsRepressEvenWithLateSuccess() {
+        let (mic, first, second) = repressDuringReloadCleanup()
+        first.emit(.cleanup(false))
+        first.emit(.cleanup(true))
+        XCTAssertTrue(second.starts.isEmpty)
+        XCTAssertTrue(mic.cleanupFailed)
+        XCTAssertFalse(mic.reloadOnHold)
+    }
+
+    func testCancelledRepressCannotStartAfterCleanup() {
+        for cancel in ["release", "stop", "remote", "opt-out"] {
+            let (mic, first, second) = repressDuringReloadCleanup()
+            switch cancel {
+            case "release": mic.edge(down: false, destination: .virtualInput, product: remote.product)
+            case "stop": mic.stop()
+            case "remote": mic.remoteChanged(RemoteIdentity(product: remote.product, identifier: "other"))
+            default: mic.setReloadOnHold(false)
+            }
+            first.emit(.cleanup(true))
+            XCTAssertTrue(second.starts.isEmpty, cancel)
+            XCTAssertFalse(mic.cleanupPending, cancel)
+        }
+    }
+
     func testCleanupFailureAfterReleaseBlocksFurtherTestsAndDoesNotCancelShortcuts() {
         let hold = Hold()
         let mic = SiriMicrophone(makeClickpad: { _ in hold }, makeHold: { XCTFail(); return Hold() })
