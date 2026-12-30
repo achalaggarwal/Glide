@@ -8,6 +8,11 @@ import GlideMicIPC
 
 /// Synthetic 400 Hz, 16 kHz mono. Each 20 ms packet contains eight cycles.
 func tonePackets(count: Int = 6) throws -> [Data] {
+    let tone = (0..<320).map { Int16(12000 * sin(2 * Double.pi * Double($0) / 40)) }
+    return try speexPackets(Array(repeating: tone, count: count))
+}
+
+func speexPackets(_ frames: [[Int16]]) throws -> [Data] {
     let mode = try XCTUnwrap(speex_lib_get_mode(SPEEX_MODEID_WB))
     let encoder = try XCTUnwrap(speex_encoder_init(mode))
     defer { speex_encoder_destroy(encoder) }
@@ -17,9 +22,9 @@ func tonePackets(count: Int = 6) throws -> [Data] {
     speex_bits_init(&bits)
     defer { speex_bits_destroy(&bits) }
 
-    let tone = (0..<320).map { Int16(12000 * sin(2 * Double.pi * Double($0) / 40)) }
-    return (0..<count).map { _ in
-        var input = tone
+    return frames.map { frame in
+        precondition(frame.count == 320)
+        var input = frame
         speex_bits_reset(&bits)
         XCTAssertEqual(speex_encode_int(encoder, &input, &bits), 1)
         let length = speex_bits_nbytes(&bits)

@@ -65,6 +65,18 @@ Glide matches the five Bluetooth product IDs in the macOS 27.3 Apple Bluetooth R
 
 Glide works with one remote at a time and targets macOS 14 or later. For either 1st-generation model on macOS 15, use 15.4 or later for driver support. The [trackpad and battery indicator](#private-macos-interfaces) depend on undocumented macOS interfaces. The Siri button is remappable on all five models. Ordinary remote controls work without installing any audio components.
 
+## Local dictation preview
+
+The [TinyASR build](CONTRIBUTING.md#tinyasr-preview) adds optional English dictation. The 0.5.4 release and default build omit the model.
+
+1. Use the preview’s matching [microphone setup](#microphone-setup), allow Accessibility and connect your remote.
+2. Choose **Microphone → Hold Siri → Dictate in English**. Confirm for that remote model. The saved Siri shortcut pauses and Glide leaves the virtual input muted.
+3. Focus an editable field, hold Siri, speak and release. Keep the field focused until the menu bar returns to the remote icon. Glide inserts the final text at the cursor or replaces the selection. It never presses Return or uses your clipboard.
+
+Choose **Off** to restore your Siri shortcut alone, or **Glide Microphone** to use another dictation app again. Changing modes clears permission to reload Bluetooth settings for that remote.
+
+Glide processes up to one minute of audio in memory on your Mac. It saves neither audio nor transcripts. The same system-wide Bluetooth diagnostics and interruption risks described below apply. Password fields and editors without reliable macOS Accessibility information are skipped. Switching apps cancels the result. Wait for each hold to finish before starting another.
+
 ## Microphone setup
 
 Hold Siri to speak through **Glide Microphone** and release to mute. Your assigned shortcut still runs. Glide leaves the Mac’s default input alone.

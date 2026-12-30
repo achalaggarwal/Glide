@@ -21,7 +21,7 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
     .gitattributes .gitignore .github/workflows/check.yml LICENSE README.md CONTRIBUTING.md \
     Package.swift Package.resolved Resources/Info.plist Scripts/Icon.swift Scripts/build.sh Scripts/source-release.sh \
     Sources/Glide Sources/GlideCore Sources/TouchBridge Tests/GlideTests Tests/GlideCoreTests \
-    Resources/Speex-LICENSE.txt \
+    Resources/Speex-LICENSE.txt Resources/Silero-LICENSE.txt Scripts/prepare-tinyasr.sh \
     Scripts/build-microphone.sh Scripts/build-mic-driver.sh Sources/GlideMicHelper \
     Sources/GlideMicIPC Sources/MicBuffer Tests/GlideMicHelperTests Microphone/README.md \
     Microphone/Driver Microphone/Installer \
@@ -41,7 +41,7 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
         echo "Unexpected link, bundle, trace or runtime in source archive" >&2
         exit 1
     fi
-    unset GLIDE_SIGN_IDENTITY
+    unset GLIDE_SIGN_IDENTITY GLIDE_BUNDLE_ID
     swift test
     ./Scripts/build.sh
     codesign --verify --strict dist/Glide.app

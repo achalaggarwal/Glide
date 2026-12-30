@@ -108,11 +108,13 @@ struct MicrophonePanel: View {
     @State private var audioGeneration = 0
 
     private enum Confirmation: Hashable, Identifiable {
-        case restart, test(RemoteModel, reload: Bool), enable(RemoteModel), reloadOnHold(RemoteModel), uninstall
+        case restart, test(RemoteModel, reload: Bool), enable(RemoteModel), dictate(RemoteModel)
+        case reloadOnHold(RemoteModel), uninstall
         var id: Self { self }
     }
 
     private var enabled: Bool { model.config.microphoneEnabled(for: model.remoteModel) }
+    private var routeAvailable: Bool { model.dictating ? setup.canTest : setup.available }
     private var testing: Bool { model.mode == .testMicrophone }
     private var ready: Bool {
         model.remoteModel != nil && !model.paused && model.hidError == nil && model.windowVisible
@@ -124,7 +126,7 @@ struct MicrophonePanel: View {
 
     private var canStartTest: Bool {
         !openingInstaller && !restart.busy && !microphone.cleanupPending &&
-            microphone.status != .starting && microphone.status != .live
+            microphone.status != .starting && microphone.status != .live && microphone.status != .transcribing
     }
 
     private var testStatus: String {
@@ -202,6 +204,9 @@ struct MicrophonePanel: View {
                 }
             }
             if setup.available || setup.step == .waitForInput { virtualInput }
+            else if model.dictating, let remote = model.remoteModel {
+                card { audioPicker(remote) }
+            }
             if setup.managed || launch != .controls {
                 HStack {
                     if setup.managed, setup.uninstaller != nil {
@@ -237,12 +242,12 @@ struct MicrophonePanel: View {
         .task(id: setup.step) {
             // Give Core Audio a chance to publish the new device before
             // offering the interruption. Never run a restart on appearance.
-            guard launch == .resume, setup.step == .waitForInput, !offeredRestart else { return }
+            guard launch == .resume, setup.step == .waitForInput, !offeredRestart, !model.dictating else { return }
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
             guard !Task.isCancelled, model.windowVisible, NSApp.isActive, !offeredRestart,
                   confirmation == nil, !restart.busy else { return }
             refreshSetup()
-            if canRestart {
+            if canRestart && !model.dictating {
                 offeredRestart = true
                 confirmation = .restart
             }
@@ -275,14 +280,36 @@ struct MicrophonePanel: View {
         }
     }
 
+    private func audioPicker(_ remote: RemoteModel) -> some View {
+        let selection = Binding<MicrophoneDestination?>(get: {
+            model.dictating ? .dictation : (enabled ? .virtualInput : nil)
+        }, set: { choice in
+            guard model.remoteModel == remote else { return }
+            switch choice {
+            case .dictation: confirmation = .dictate(remote)
+            case .virtualInput: confirmation = .enable(remote)
+            case nil: model.config.setMicrophoneEnabled(false, for: remote)
+            case .meter: break
+            }
+        })
+        return Picker("Hold Siri", selection: selection) {
+            Text("Off").tag(nil as MicrophoneDestination?)
+            Text("Glide Microphone").tag(MicrophoneDestination.virtualInput as MicrophoneDestination?)
+                .disabled(!setup.available || !ready)
+            Text("Dictate in English").tag(MicrophoneDestination.dictation as MicrophoneDestination?)
+                .disabled(!TinyASR.available || !model.trusted || !setup.canTest || !ready)
+        }
+        .disabled(testing)
+    }
+
     private var virtualInput: some View {
         card {
             HStack {
-                Label(virtualInputName,
-                      systemImage: "mic")
+                Label(model.dictating ? "TinyASR" : virtualInputName,
+                      systemImage: model.dictating ? "text.cursor" : "mic")
                     .fontWeight(.medium)
                 Spacer()
-                if setup.available {
+                if model.dictating || setup.available {
                     Text(virtualStatus).foregroundStyle(.secondary)
                 } else if setup.step == .waitForInput {
                     if restart.busy {
@@ -299,15 +326,19 @@ struct MicrophonePanel: View {
                     }
                 }
             }
-            if let remote = model.remoteModel, setup.available || enabled {
+            if let remote = model.remoteModel, setup.available || enabled || (setup.canTest && TinyASR.available) {
                 Divider()
-                let unmute = Binding(get: { enabled }, set: {
-                    guard model.remoteModel == remote else { return }
-                    if $0 { confirmation = .enable(remote) }
-                    else { model.config.setMicrophoneEnabled(false, for: remote) }
-                })
-                MicrophoneSwitch(label: "Unmute while holding Siri", enabled: unmute, available: setup.available && ready)
-                    .disabled(testing)
+                if TinyASR.available || model.dictating {
+                    audioPicker(remote)
+                } else {
+                    let unmute = Binding(get: { enabled }, set: {
+                        guard model.remoteModel == remote else { return }
+                        if $0 { confirmation = .enable(remote) }
+                        else { model.config.setMicrophoneEnabled(false, for: remote) }
+                    })
+                    MicrophoneSwitch(label: "Unmute while holding Siri", enabled: unmute, available: setup.available && ready)
+                        .disabled(testing)
+                }
                 if enabled {
                     let reload = Binding(get: { microphone.reloadOnHold }, set: { value in
                         guard model.remoteModel == remote else { return }
@@ -315,7 +346,7 @@ struct MicrophonePanel: View {
                         else { microphone.setReloadOnHold(false) }
                     })
                     MicrophoneSwitch(label: "Reload Bluetooth settings on hold", enabled: reload,
-                                     available: setup.available && ready && !microphone.cleanupFailed)
+                                     available: routeAvailable && ready && !microphone.cleanupFailed)
                         .disabled(!canManage)
                 }
             }
@@ -339,8 +370,11 @@ struct MicrophonePanel: View {
         // The system input remains published and supplies silence even when
         // the button option is off or the local meter is in use.
         if !enabled || testing || !ready { return "Muted" }
+        if model.dictating && !TinyASR.available { return "TinyASR unavailable" }
+        if model.dictating && !model.trusted { return "Accessibility required" }
         switch microphone.status {
-        case .idle: return "Muted"
+        case .idle: return model.dictating ? "Ready" : "Muted"
+        case .transcribing: return "Transcribing…"
         case .starting: return "Waiting for audio…"
         case .live: return "Live"
         case .failed(let message): return message
@@ -434,12 +468,21 @@ struct MicrophonePanel: View {
                              if reload { microphone.armReloadTest() }
                          }, secondaryButton: .cancel())
         case .reloadOnHold(let remote):
+            let output = model.dictating ? "Glide will dictate locally." : "Your shortcuts stay active. Apps using Glide Microphone can hear you while you hold Siri."
             return Alert(title: Text("Reload Bluetooth settings on each \(remote.modelNumber) hold?"),
-                         message: Text("Glide will ask the running Bluetooth service to reload settings when you press and release Siri. Your shortcuts stay active. Apps using Glide Microphone can hear you while you hold Siri. \(MicrophoneSwitch.warning)"),
+                         message: Text("Glide will ask the running Bluetooth service to reload settings when you press and release Siri. \(output) \(MicrophoneSwitch.warning)"),
                          primaryButton: .destructive(Text("Enable")) {
-                             guard model.remoteModel == remote, enabled, ready, setup.available,
+                             guard model.remoteModel == remote, enabled, ready, routeAvailable,
                                    canManage, !model.activity.held.contains(.siri) else { return }
                              microphone.setReloadOnHold(true)
+                         }, secondaryButton: .cancel())
+        case .dictate(let remote):
+            return Alert(title: Text("Dictate with TinyASR on \(remote.modelNumber)?"),
+                         message: Text("Hold Siri to speak. On release, Glide transcribes on this Mac and inserts text in the same field. Your Siri shortcut and virtual microphone pause. \(MicrophoneSwitch.warning)"),
+                         primaryButton: .default(Text("Enable")) {
+                             guard model.remoteModel == remote, ready, canManage, setup.canTest, model.trusted,
+                                   TinyASR.available, !microphone.cleanupFailed, !model.activity.held.contains(.siri) else { return }
+                             model.config.enableDictation(for: remote)
                          }, secondaryButton: .cancel())
         case .enable(let remote):
             return MicrophoneSwitch.confirmation(for: remote) {
@@ -453,6 +496,7 @@ struct MicrophonePanel: View {
 extension SiriMicrophone {
     var meterStatus: String {
         switch status {
+        case .transcribing: return "Transcribing…"
         case .starting: return requested ? "Waiting for audio…" : "Siri pressed"
         case .live: return "Receiving audio"
         case .failed(let message): return message

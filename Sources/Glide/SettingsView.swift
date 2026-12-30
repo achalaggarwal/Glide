@@ -41,7 +41,7 @@ struct SettingsView: View {
                            menuRing: model.remoteModel == .a1962, hover: $hover) { input in
                     if model.testing { section = .buttons }
                     showClickpad = input == .click || input.isRing
-                    editor = input
+                    edit(input)
                 }
                 .frame(width: 235, height: 566)
                 .offset(y: model.product == nil ? -5 : 7)
@@ -192,25 +192,32 @@ struct SettingsView: View {
         app = id
     }
 
+    private func edit(_ input: Control) {
+        if input == .siri && model.dictating { section = .microphone }
+        else { editor = input }
+    }
+
     private func mappings(_ inputs: [Control]) -> some View {
         VStack(spacing: 0) {
             ForEach(inputs) { input in
                 let value = model.assignment(input, app: app)
-                Button { editor = input } label: {
+                let dictates = input == .siri && model.dictating
+                Button { edit(input) } label: {
                     HStack(spacing: 11) {
                         Image(systemName: input.symbol(hasClickpad: model.hasClickpad)).frame(width: 20).foregroundStyle(.secondary)
                         Text(input.label(hasClickpad: model.hasClickpad)).fontWeight(.medium)
                         Spacer(minLength: 8)
-                        if !app.isEmpty && model.config.customized(input, app: app) {
+                        if !dictates && !app.isEmpty && model.config.customized(input, app: app) {
                             Circle().fill(Color.accentColor).frame(width: 5, height: 5)
                         }
-                        Text(value.press.label).foregroundStyle(value.press == .none ? .tertiary : .secondary)
+                        Text(dictates ? "Dictate in English" : value.press.label)
+                            .foregroundStyle(!dictates && value.press == .none ? .tertiary : .secondary)
                             .lineLimit(1).truncationMode(.middle).layoutPriority(-1)
-                        if input == .siri && model.config.microphoneEnabled(for: model.remoteModel) {
+                        if !dictates && input == .siri && model.config.microphoneEnabled(for: model.remoteModel) {
                             Image(systemName: "mic.fill").foregroundStyle(.secondary)
                                 .accessibilityLabel("Unmute Glide Microphone while held")
                         }
-                        if value.hold != .none {
+                        if !dictates && value.hold != .none {
                             Image(systemName: "timer").foregroundStyle(.secondary).help("Hold for " + value.hold.label)
                         }
                         Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))
@@ -282,7 +289,7 @@ struct SettingsView: View {
     }
 
     private var needsAccessibility: Bool {
-        if section == .microphone { return false }
+        if section == .microphone && !TinyASR.available { return false }
         return !model.trusted
     }
 

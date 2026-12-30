@@ -10,21 +10,22 @@ enum RemoteMode {
     case normal, testButtons, testMicrophone
     static let voiceModel = RemoteModel.a1513
 
-    func microphoneDestination(enabled: Bool, trusted: Bool, remote: RemoteModel? = Self.voiceModel) -> MicrophoneDestination? {
+    func microphoneDestination(enabled: Bool, trusted: Bool, remote: RemoteModel? = Self.voiceModel,
+                               dictate: Bool = false) -> MicrophoneDestination? {
         guard remote != nil else { return nil }
         switch self {
         case .testMicrophone: return .meter
         case .testButtons: return nil
-        // The remote supplies audio directly. Accessibility is only needed
-        // for sending keyboard and pointer events to other applications.
-        case .normal: return enabled ? .virtualInput : nil
+        case .normal:
+            guard enabled else { return nil }
+            if dictate { return trusted ? .dictation : nil }
+            return .virtualInput
         }
     }
 
-    func sendsMapping(for input: Control, remote: RemoteModel? = Self.voiceModel) -> Bool {
-        // Only the explicit meter test intercepts Siri. A normal press sends
-        // its saved mapping independently of the virtual microphone gate.
-        self != .testButtons && !(self == .testMicrophone && input == .siri && remote != nil)
+    func sendsMapping(for input: Control, remote: RemoteModel? = Self.voiceModel, dictate: Bool = false) -> Bool {
+        // Only the virtual input can run alongside a saved Siri shortcut.
+        self != .testButtons && !(input == .siri && remote != nil && (self == .testMicrophone || dictate))
     }
 }
 
@@ -34,6 +35,13 @@ final class GlideModel: ObservableObject {
     @Published var config = Configuration() {
         didSet {
             if oldValue.pad != config.pad { touch.cancelStroke() }
+            if oldValue.dictates(for: remoteModel) != config.dictates(for: remoteModel) {
+                if let remoteModel { microphone.clearReloadOnHold(for: remoteModel) }
+                if mode == .normal {
+                    cancelSiriMapping()
+                    microphone.stop()
+                }
+            }
             let previous = oldValue.enabledMicrophoneModels
             if previous != config.enabledMicrophoneModels {
                 for model in previous where !config.microphoneEnabled(for: model) {
@@ -63,6 +71,7 @@ final class GlideModel: ObservableObject {
     @Published private(set) var product: Int?
     @Published var previewGeneration: RemoteGeneration = .first
     var remoteModel: RemoteModel? { product.flatMap(RemoteModel.init(rawValue:)) }
+    var dictating: Bool { config.dictates(for: remoteModel) }
     func assignment(_ input: Control, app: String) -> Assignment {
         return config.assignment(input, app: app, remote: remoteModel)
     }
@@ -136,9 +145,14 @@ final class GlideModel: ObservableObject {
     private var deadline: DispatchWorkItem?
     private var retry: DispatchWorkItem?
     private var now: Double { ProcessInfo.processInfo.systemUptime }
-    private var hasAudioOptIn: Bool { !config.enabledMicrophoneModels.isEmpty }
+    // A dictation-only opt-in cannot claim a remote without permission
+    // to insert text. Virtual microphone users can still work without it.
+    private var activeAudioModels: [RemoteModel] {
+        config.enabledMicrophoneModels.filter { !config.dictates(for: $0) || (trusted && TinyASR.available) }
+    }
+    private var hasAudioOptIn: Bool { !activeAudioModels.isEmpty }
     private var voiceSelection: RemoteReader.VoiceSelection {
-        .init(enabled: config.enabledMicrophoneModels, trusted: trusted, mode: mode, testing: meterModel)
+        .init(enabled: activeAudioModels, trusted: trusted, mode: mode, testing: meterModel)
     }
 
     private var capturing: Bool {
@@ -212,6 +226,7 @@ final class GlideModel: ObservableObject {
     }
 
     func changedApplication(_ notification: Notification) {
+        microphone.cancelDictation()
         if let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
             frontApp = app.bundleIdentifier ?? ""
         }
@@ -305,11 +320,12 @@ final class GlideModel: ObservableObject {
             let active = !paused && !editing && !suspended && hidError == nil
                 && (mode != .testMicrophone || windowVisible)
             let destination = active
-                ? mode.microphoneDestination(enabled: config.microphoneEnabled(for: remoteModel), trusted: trusted, remote: remoteModel)
+                ? mode.microphoneDestination(enabled: config.microphoneEnabled(for: remoteModel), trusted: trusted,
+                                             remote: remoteModel, dictate: dictating)
                 : nil
             microphone.edge(down: down, destination: destination, product: product)
         }
-        let sendMapping = canSend && mode.sendsMapping(for: input, remote: remoteModel)
+        let sendMapping = canSend && mode.sendsMapping(for: input, remote: remoteModel, dictate: dictating)
         if input == .click || input.isRing {
             touch.click(down, at: time, input: input)
         }

@@ -20,6 +20,7 @@ enum GlideApp {
         var label = title
         if let version, !version.isEmpty { label += " " + version }
         if let build, !build.isEmpty { label += " (build " + build + ")" }
+        if info?["GlideTinyASR"] as? Bool == true { label += " · TinyASR preview" }
         return label == title ? title + " (development)" : label
     }
 
@@ -30,6 +31,10 @@ enum GlideApp {
         }
         // The archive check must exit before starting the app or reading any devices.
         if CommandLine.arguments.contains("--verify-setup") {
+            #if GLIDE_TINYASR
+            guard TinyASR.available, (try? TinyASR().transcribe([])) == "" else { exit(EXIT_FAILURE) }
+            print("Verified TinyASR English model")
+            #endif
             guard SectionTab.allCases.contains(.microphone), Configuration().enabledMicrophoneModels.isEmpty,
                   MicrophoneLaunch.offer.section == .microphone, MicrophoneLaunch.resume.section == .microphone,
                   let installer = MicrophoneInstaller.installer, let uninstaller = MicrophoneInstaller.uninstaller
@@ -148,12 +153,25 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         // Keep microphone activity visible even when Settings is closed.
         let remote = item.button?.image
         let microphone = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "Remote microphone active")
+        let transcription = NSImage(systemSymbolName: "text.cursor", accessibilityDescription: "Transcribing")
         microphoneIndicator = model.microphone.$status
-            .map { $0 == .starting || $0 == .live }
             .removeDuplicates()
-            .sink { [weak self] active in
-                self?.item.button?.image = active ? microphone : remote
-                self?.item.button?.toolTip = active ? "Remote microphone active" : GlideApp.title
+            .sink { [weak self] status in
+                guard let self else { return }
+                switch status {
+                case .starting, .live:
+                    item.button?.image = microphone
+                    item.button?.toolTip = "Remote microphone active"
+                case .transcribing:
+                    item.button?.image = transcription
+                    item.button?.toolTip = "Transcribing…"
+                case .failed(let message):
+                    item.button?.image = remote
+                    item.button?.toolTip = message
+                case .idle:
+                    item.button?.image = remote
+                    item.button?.toolTip = GlideApp.title
+                }
             }
         let menu = NSMenu()
         menu.delegate = self
@@ -162,7 +180,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let title = model.status + (model.battery.map { " · " + $0.label } ?? "")
+        let title: String
+        if model.dictating, case .failed(let message) = model.microphone.status {
+            title = message
+        } else {
+            title = model.status + (model.battery.map { " · " + $0.label } ?? "")
+        }
         let status = menu.addItem(withTitle: title, action: nil, keyEquivalent: "")
         if let battery = model.battery {
             status.image = NSImage(systemSymbolName: battery.symbol, accessibilityDescription: "Remote battery")

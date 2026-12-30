@@ -10,10 +10,11 @@ protocol MicrophoneHold: AnyObject {
     func stop()
 }
 
-enum MicrophoneDestination { case meter, virtualInput }
+enum MicrophoneDestination { case meter, virtualInput, dictation }
 
 enum MicrophoneEvent: Equatable {
     case requested, pending(String), live, level(Double), released, failed(String)
+    case dictationFrame([Int16], level: Double)
     case cleanup(Bool)
 }
 
@@ -47,7 +48,7 @@ final class CleanupReceipt {
 /// Called on the main run loop. A new hold owns its own decoder, transport,
 /// output and cancellation. Only the matching cleanup receipt can unblock a press.
 final class SiriMicrophone: ObservableObject {
-    enum Status: Equatable { case idle, starting, live, failed(String) }
+    enum Status: Equatable { case idle, starting, live, transcribing, failed(String) }
     @Published private(set) var status = Status.idle
     @Published private(set) var level: Double = 0
     @Published private(set) var testFrames = 0
@@ -124,11 +125,15 @@ final class SiriMicrophone: ObservableObject {
     private var currentDestination: MicrophoneDestination?
     private var pendingMeterReason: String?
     private var levelExpiry: DispatchSourceTimer?
+    private let recognizer: DictationEngine
+    private var dictation: DictationPress?
 
     convenience init() { self.init(preferences: .standard) { RemoteVoiceHold(remote: $0) } }
 
-    init(preferences: UserDefaults? = nil, makeHold: @escaping (RemoteIdentity) -> MicrophoneHold) {
+    init(preferences: UserDefaults? = nil, recognizer: DictationEngine = .local(),
+         makeHold: @escaping (RemoteIdentity) -> MicrophoneHold) {
         self.preferences = preferences
+        self.recognizer = recognizer
         self.makeHold = makeHold
         reloadModels = Set(RemoteModel.allCases.filter {
             preferences?.string(forKey: Self.reloadKey($0)) == "confirmed"
@@ -145,7 +150,7 @@ final class SiriMicrophone: ObservableObject {
             }
             return
         }
-        guard current == nil, let selected, selected.product == product,
+        guard current == nil, status != .transcribing, let selected, selected.product == product,
               let model = RemoteModel(rawValue: product) else { return }
         // A one-hold test cannot silently become an ordinary meter on the
         // next press. Leave its result visible until the next confirmation.
@@ -156,6 +161,11 @@ final class SiriMicrophone: ObservableObject {
         if cleanupPending {
             if destination == .virtualInput && reload { deferredInput = selected }
             return
+        }
+        if destination == .dictation {
+            guard recognizer.available() else { status = .failed("TinyASR unavailable"); return }
+            guard let target = recognizer.capture() else { status = .failed("Focus an editable text field"); return }
+            dictation = DictationPress(target: target)
         }
         let clickpad = model.hasClickpad
         let hold = makeHold(selected)
@@ -190,6 +200,7 @@ final class SiriMicrophone: ObservableObject {
                 guard self.pendingCleanup == press else { return }
                 self.pendingCleanup = nil
                 if ok {
+                    self.deliverIfReady()
                     if let device = self.deferredInput, self.selected == device, self.reloadOnHold {
                         self.edge(down: true, destination: .virtualInput, product: device.product)
                     }
@@ -215,7 +226,15 @@ final class SiriMicrophone: ObservableObject {
             case .pending(let reason):
                 if destination == .meter && self.testFrames == 0 { self.pendingMeterReason = reason }
             case .live: self.status = .live
-            case .level(let value):
+            case .level(let value), .dictationFrame(_, let value):
+                if case .dictationFrame(let samples, _) = event {
+                    guard destination == .dictation, let press = self.dictation else { return }
+                    guard press.append(samples) else {
+                        self.stop()
+                        self.status = .failed("One-minute hold limit reached")
+                        return
+                    }
+                }
                 guard destination.showsLevel else { return }
                 self.testFrames += 1
                 if self.levels.count == Self.waveformLength { self.levels.removeFirst() }
@@ -241,13 +260,44 @@ final class SiriMicrophone: ObservableObject {
     /// Both HID button-up and an in-band release finish the same press.
     /// A tap cancelled before the stream request is not a failed capture.
     private func finishPress() {
+        let press = dictation
         let emptyMeter = currentDestination == .meter && requested && testFrames == 0
         let reason = pendingMeterReason ?? "No audio received"
         stop()
+        guard !cleanupFailed else { return }
         if emptyMeter { status = .failed(reason) }
+        guard let press else { return }
+        guard !press.samples.isEmpty else { status = .failed(reason); return }
+        guard press.target.isCurrent else { status = .failed("Text field changed"); return }
+        dictation = press
+        status = .transcribing
+        recognizer.transcribe(press.samples) { [weak self, weak press] result in
+            guard let self, let press, self.dictation === press else { return }
+            press.result = result
+            self.deliverIfReady()
+        }
+        press.samples = []
+    }
+
+    // Recognition and helper cleanup run concurrently. Both must succeed
+    // for this exact press before we touch the original field.
+    private func deliverIfReady() {
+        guard !cleanupPending, !cleanupFailed, let press = dictation, let result = press.result else { return }
+        dictation = nil
+        switch result {
+        case .failure: status = .failed("Transcription failed")
+        case .success(let text):
+            if text.isEmpty { status = .failed("No speech detected") }
+            else { status = press.target.insert(text) ? .idle : .failed("Couldn’t insert text") }
+        }
+    }
+
+    func cancelDictation() {
+        if dictation != nil { stop() }
     }
 
     func stop() {
+        dictation = nil
         deferredInput = nil
         let hold = current
         current = nil
@@ -255,8 +305,10 @@ final class SiriMicrophone: ObservableObject {
         if currentDestination == .meter {
             Self.log.info("Meter stopped with \(self.testFrames, privacy: .public) decoded frames")
         }
-        if currentDestination == .virtualInput {
-            Self.log.info("Virtual microphone muted after \(self.testFrames, privacy: .public) decoded frames")
+        if currentDestination == .virtualInput || currentDestination == .dictation {
+            if currentDestination == .virtualInput {
+                Self.log.info("Virtual microphone muted after \(self.testFrames, privacy: .public) decoded frames")
+            }
             levels = []
             testFrames = 0
             requested = false
@@ -283,10 +335,12 @@ private extension MicrophoneDestination {
 final class RemoteVoiceStream {
     private let decode: (Data) -> [Int16]?
     private let output: GlideAudioOutput?
+    private let destination: MicrophoneDestination
     private var meter = VoiceLevel()
 
     init?(_ destination: MicrophoneDestination, remote: RemoteModel = .a1513,
           makeOutput: () -> GlideAudioOutput? = { GlideAudioOutput() }) {
+        self.destination = destination
         switch remote {
         case .a1513:
             guard let decoder = SpeexDecoder() else { return nil }
@@ -313,7 +367,7 @@ final class RemoteVoiceStream {
             }
         }
         switch destination {
-        case .meter: output = nil
+        case .meter, .dictation: output = nil
         case .virtualInput:
             guard let device = makeOutput() else { return nil }
             output = device
@@ -322,6 +376,7 @@ final class RemoteVoiceStream {
 
     func process(_ frame: Data) -> MicrophoneEvent? {
         guard let samples = decode(frame) else { return nil }
+        if destination == .dictation { return .dictationFrame(samples, level: meter.update(samples)) }
         guard let output else { return .level(meter.update(samples)) }
         output.write(samples)
         return MicrophoneDestination.virtualInput.showsLevel ? .level(meter.update(samples)) : .live
@@ -396,7 +451,7 @@ private final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents 
                 self.device = device
             }
             guard self.active, let audio = RemoteVoiceStream(destination, remote: model) else {
-                self.finish(.failed(destination == .meter ? "Decoder unavailable" : "Glide Microphone unavailable"))
+                self.finish(.failed(destination == .virtualInput ? "Glide Microphone unavailable" : "Decoder unavailable"))
                 return
             }
             self.lock.withLock { self.audio = audio }

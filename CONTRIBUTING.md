@@ -15,13 +15,30 @@ Quit the running app before replacing it. Tests exercise synthetic input and ins
 
 The diagnostic checks Accessibility, touch framework symbols, matching HID interfaces and remote battery levels without claiming the remote. A terminal process may report a different permission state from the running app. The benchmark constructs events in memory and excludes Bluetooth transport, scheduling and system event delivery.
 
+## TinyASR preview
+
+Use a current stable Rust toolchain with both macOS targets and Xcode. From a checkout with Rust installed through rustup, run
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+Scripts/build.sh --tinyasr --test
+GLIDE_BUNDLE_ID=local.glide.remote Scripts/build.sh --tinyasr
+dist/TinyASR/Glide.app/Contents/MacOS/Glide --verify-setup
+```
+
+The first build fetches [pinned TinyASR source](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84), Telegram’s [English pack](https://huggingface.co/TelegramMessenger/TinyASR) and Silero VAD into `.build/tinyasr`. The script checks both compressed model files against SHA-256 digests, builds the C API offline and bundles the uncompressed models and licenses. Normal builds need neither Rust nor these downloads. The native test uses macOS’s Samantha voice to exercise synthetic speech through Speex, TinyASR and an in-memory AppKit text view.
+
+Only installing the preview’s microphone package replaces the app and helper in their system locations. The helper pins the client signature. Use a matching bundle identifier and keep a copy of the release download for rollback. To revert, select **Off**, quit the preview, then use the release app’s **Quit & Update…** to restore its matching helper.
+
+For a live check, use a disposable TextEdit document. Speak once at a cursor and once over selected text. Check that each release produces a single insertion and the clipboard is unchanged. Repeat while switching fields, switching apps and pausing Glide. None of those interruptions should insert text. Confirm the saved shortcut still works after choosing **Off**.
+
 ## Local signing
 
 The default ad hoc signature is specific to the build. macOS can ask for Accessibility permission again after a code change. Use the same signing identity, bundle identifier and app location to help macOS recognize successive builds. See [Apple’s code signing requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/).
 
 Run `security find-identity -v -p codesigning` to list usable identities. To use one for this checkout, put its certificate fingerprint on one line in `.glide-sign-identity`. You can also set `GLIDE_SIGN_IDENTITY` for a single build. The environment variable takes precedence. A new signing identity can require a fresh approval.
 
-The default bundle identifier is `local.glide.remote`. An existing checkout can keep its old identifier by placing it in `.glide-bundle-id`. Both local files are ignored by Git and excluded from source archives. Neither file needs a private key or password.
+The default bundle identifier is `local.glide.remote`. An existing checkout can keep its old identifier by placing it in `.glide-bundle-id`. Set `GLIDE_BUNDLE_ID` to override it for one build. Both local files are ignored by Git and excluded from source archives. Neither file needs a private key or password.
 
 ## Code map
 

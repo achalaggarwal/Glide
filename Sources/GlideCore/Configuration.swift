@@ -102,13 +102,27 @@ public struct Configuration: Equatable, Codable {
     private var a2540AudioOptIn: Bool?
     private var a2854AudioOptIn: Bool?
     public var a3592AudioOptIn: Bool?
+    // Store local dictation separately. An older Glide reading this file
+    // must never interpret a dictation opt-in as permission to unmute.
+    private var dictationModels: [Int]?
+
+    public func dictates(for remote: RemoteModel?) -> Bool {
+        guard let remote else { return false }
+        return dictationModels?.contains(remote.rawValue) == true
+    }
+
+    public mutating func enableDictation(for remote: RemoteModel) {
+        setMicrophoneEnabled(false, for: remote)
+        dictationModels = (dictationModels ?? []) + [remote.rawValue]
+    }
 
     public var enabledMicrophoneModels: [RemoteModel] {
         RemoteModel.allCases.filter { microphoneEnabled(for: $0) }
     }
 
     public func microphoneEnabled(for remote: RemoteModel?) -> Bool {
-        switch remote {
+        if dictates(for: remote) { return true }
+        return switch remote {
         case .a1513: a1513AudioOptIn == true
         case .a1962: a1962AudioOptIn == true
         case .a2540: a2540AudioOptIn == true
@@ -119,6 +133,8 @@ public struct Configuration: Equatable, Codable {
     }
 
     public mutating func setMicrophoneEnabled(_ enabled: Bool, for remote: RemoteModel) {
+        dictationModels?.removeAll { $0 == remote.rawValue }
+        if dictationModels?.isEmpty == true { dictationModels = nil }
         switch remote {
         case .a1513: a1513AudioOptIn = enabled
         case .a1962: a1962AudioOptIn = enabled
@@ -129,6 +145,7 @@ public struct Configuration: Equatable, Codable {
     }
 
     public mutating func resetMicrophoneOptIns() {
+        dictationModels = nil
         a1513AudioOptIn = nil
         a1962AudioOptIn = nil
         a2540AudioOptIn = nil

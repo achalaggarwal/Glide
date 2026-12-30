@@ -6,11 +6,24 @@ umask 022
 
 # The previous flags remain aliases for the same app and test suite.
 case "${1:-}" in --microphone|--universal) shift ;; esac
+tinyasr=""
+if [[ "${1:-}" == --tinyasr ]]; then
+    shift
+    tinyasr="$PWD/.build/tinyasr"
+    Scripts/prepare-tinyasr.sh
+    native=(-Xswiftc "-I$tinyasr/include" -Xswiftc -DGLIDE_TINYASR -Xlinker "-L$tinyasr")
+fi
 if [[ "${1:-}" == --test ]]; then
     shift
+    if [[ -n "$tinyasr" ]]; then
+        # Generate synthetic speech locally. No live microphone or remote.
+        say -v Samantha -o "$tinyasr/test.aiff" 'The quick brown fox jumps over the lazy dog.'
+        afconvert -f WAVE -d LEI16@16000 -c 1 "$tinyasr/test.aiff" "$tinyasr/test.wav"
+        set -- "${native[@]}" "$@"
+    fi
     exec swift test "$@"
 fi
-[[ $# == 0 ]] || { echo "Usage: Scripts/build.sh [--test [swift test options]]" >&2; exit 2; }
+[[ $# == 0 ]] || { echo "Usage: Scripts/build.sh [--tinyasr] [--test [swift test options]]" >&2; exit 2; }
 
 identity="${GLIDE_SIGN_IDENTITY:-}"
 if [[ -z "$identity" && -f .glide-sign-identity ]]; then
@@ -22,6 +35,7 @@ export GLIDE_SIGN_IDENTITY="${identity:--}"
 # stripping debug information also leaves no local paths in either slice.
 args=(-c release --arch arm64 --arch x86_64
       -Xcc "-ffile-prefix-map=$PWD/.build/checkouts=Dependencies")
+if [[ -n "$tinyasr" ]]; then args+=("${native[@]}"); fi
 swift build "${args[@]}"
 bin="$(swift build "${args[@]}" --show-bin-path)"
 # Apple and LLVM lipo parse -verify_arch arguments differently.
@@ -41,13 +55,21 @@ swift Scripts/Icon.swift "$icons"
 iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
 info="$app/Contents/Info.plist"
 cp Resources/Info.plist "$info"
-if [[ -f .glide-bundle-id ]]; then
-    bundle_id="$(<.glide-bundle-id)"
+bundle_id="${GLIDE_BUNDLE_ID:-}"
+if [[ -z "$bundle_id" && -f .glide-bundle-id ]]; then bundle_id="$(<.glide-bundle-id)"; fi
+if [[ -n "$bundle_id" ]]; then
     [[ "$bundle_id" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "Invalid .glide-bundle-id" >&2; exit 1; }
     plutil -replace CFBundleIdentifier -string "$bundle_id" "$info"
 fi
 plutil -lint "$info"
 install -m 644 LICENSE Resources/Speex-LICENSE.txt "$app/Contents/Resources/"
+if [[ -n "$tinyasr" ]]; then
+    plutil -insert GlideTinyASR -bool YES "$info"
+    assets="$app/Contents/Resources/TinyASR"
+    mkdir -p "$assets"
+    install -m 644 "$tinyasr/models/en-ru-uk.tzf" "$tinyasr/models/silero_vad.onnx" \
+        "$tinyasr/source/LICENSE" Resources/Silero-LICENSE.txt "$assets/"
+fi
 install -m 755 "$bin/Glide" "$app/Contents/MacOS/Glide"
 /usr/bin/strip -S "$app/Contents/MacOS/Glide"
 /bin/bash Microphone/Installer/build-removal.sh "$app" "$stage/removal"
@@ -67,6 +89,10 @@ codesign --verify --strict --all-architectures "$app"
 "$app/Contents/MacOS/Glide" --verify-setup
 
 destination="$PWD/dist/Glide.app"
+if [[ -n "$tinyasr" ]]; then
+    mkdir -p "$PWD/dist/TinyASR"
+    destination="$PWD/dist/TinyASR/Glide.app"
+fi
 if [[ -e "$destination" || -L "$destination" ]]; then
     executable="$destination/Contents/MacOS/Glide"
     if [[ -L "$destination" || ! -f "$executable" ]]; then
