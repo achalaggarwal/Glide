@@ -77,6 +77,15 @@ Choose **Off** to restore your Siri shortcut alone, or **Glide Microphone** to u
 
 Glide processes up to one minute of audio in memory on your Mac. It saves neither audio nor transcripts. The same system-wide Bluetooth diagnostics and interruption risks described below apply. Password fields and editors without reliable macOS Accessibility information are skipped. Switching apps cancels the result. Wait for each hold to finish before starting another.
 
+### Tap to toggle
+
+In this branch, choose **Glide Microphone** or **Dictate in English** on the Microphone tab, then enable **Tap to toggle (up to 55s)**. This experimental option is available for the A2540, A2854 and A3592. It starts off, pauses your usual Siri shortcut and resets when you change the audio destination.
+
+- **Tap Siri** to start. A circled mic appears in the menu bar. Tap again to stop, or use **Stop Dictation** or **Mute Microphone** in that menu. TinyASR inserts completed phrases during pauses and finishes the last phrase at stop. Leaving the field cancels pending speech. Text already inserted stays in place.
+- **Hold Siri** for push-to-talk. A hold uses the selected output until release. Some remotes can report a hold as a tap. Check the mic icon after release.
+
+The remote must keep sending audio. [Two macOS tests on A2854](https://github.com/azais-corentin/siri-remote/issues/2) measured about a minute per press. A2540 and A3592 need hardware confirmation. Glide ends each tap session after 55 seconds at most, never restarts capture automatically, and never switches to the Mac microphone. The first-generation remotes and the test meter remain hold-only.
+
 ## Microphone setup
 
 Hold Siri to speak through **Glide Microphone** and release to mute. Your assigned shortcut still runs. Glide leaves the Mac’s default input alone.

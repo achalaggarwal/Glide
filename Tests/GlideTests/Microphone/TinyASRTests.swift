@@ -19,10 +19,26 @@ final class TinyASRTests: XCTestCase {
         XCTAssertTrue(transcript.text.isEmpty)
     }
 
+    func testOnlyCommittedWordsAreDeliveredInEventOrder() throws {
+        let events = Data("""
+        [
+            {"type":"partial","open":[{"text":"Uncertain"}],"tail":[]},
+            {"type":"eou","at":2.5,"p":0.98},
+            {"type":"commit","words":[{"text":"Hello"},{"text":"!","join":true}]},
+            {"type":"partial","open":[],"tail":[{"text":"Draft"}]},
+            {"type":"commit","words":[{"text":"Next."}]}
+        ]
+        """.utf8)
+        XCTAssertEqual(try TinyASR.Transcript.committed(events), "Hello! Next.")
+        XCTAssertEqual(try TinyASR.Transcript.committed(Data("[]".utf8)), "")
+        XCTAssertThrowsError(try TinyASR.Transcript.committed(Data(#"[{"type":"commit"}]"#.utf8)))
+    }
+
     func testMissingResourcesFailClosed() {
         let missing = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         XCTAssertThrowsError(try TinyASR(directory: nil).transcribe([1]))
         XCTAssertThrowsError(try TinyASR(directory: missing).transcribe([1]))
+        XCTAssertThrowsError(try TinyASR(directory: missing).makeStream())
         #if !GLIDE_TINYASR
         XCTAssertFalse(TinyASR.available)
         #endif
@@ -40,10 +56,12 @@ final class TinyASRTests: XCTestCase {
         XCTAssertEqual(try recognizer.transcribe(Array(repeating: 0, count: 32_000)), "")
         let noise: [Int16] = (0..<32_000).map { $0.isMultiple(of: 2) ? 1 : -1 }
         XCTAssertEqual(try recognizer.transcribe(noise), "")
+        let stream = try recognizer.makeStream()
+        XCTAssertEqual(try stream.push(Array(repeating: 0, count: 32_000)), "")
+        XCTAssertEqual(try stream.finish(), "")
     }
 
-    @MainActor
-    func testNativeEnglishFromRemoteCodecThroughReleaseToField() throws {
+    private func speechFrames() throws -> [[Int16]] {
         let file = try AVAudioFile(forReading: assets.appendingPathComponent("test.wav"),
                                    commonFormat: .pcmFormatInt16, interleaved: false)
         XCTAssertEqual(file.processingFormat.sampleRate, 16_000)
@@ -56,6 +74,92 @@ final class TinyASRTests: XCTestCase {
             frames.append(Array(UnsafeBufferPointer(start: try XCTUnwrap(buffer.int16ChannelData)[0], count: 320)))
         }
         XCTAssertGreaterThan(frames.count, 50)
+        return frames
+    }
+
+    func testNativeStreamCommitsDuringPauseThenFlushesOnlyNewSpeech() throws {
+        let frames = try speechFrames()
+        let stream = try TinyASR(directory: assets.appendingPathComponent("models")).makeStream()
+        var phrases: [String] = []
+        func receive(_ phrase: String) {
+            if !phrase.isEmpty { phrases.append(phrase.lowercased()) }
+        }
+        func checkOneUtterance() {
+            let text = phrases.joined(separator: " ")
+            XCTAssertEqual(text.components(separatedBy: "quick brown fox").count, 2, text)
+            XCTAssertEqual(text.components(separatedBy: "lazy dog").count, 2, text)
+        }
+
+        for frame in frames { receive(try stream.push(frame)) }
+        let silence = [Int16](repeating: 0, count: 320)
+        for _ in 0..<200 { receive(try stream.push(silence)) }
+        checkOneUtterance() // The button is still down.
+        phrases.removeAll()
+        for frame in frames { receive(try stream.push(frame)) }
+        receive(try stream.finish())
+        checkOneUtterance()
+        XCTAssertThrowsError(try stream.finish())
+        XCTAssertThrowsError(try stream.push(silence))
+    }
+
+    @MainActor
+    func testNativeTapDictationInsertsDuringPauseAndFlushesOnceOnSecondTap() throws {
+        let frames = try speechFrames()
+        let local = DictationEngine.local(model: TinyASR(directory: assets.appendingPathComponent("models")))
+        let live = expectation(description: "First phrase delivered while listening")
+        let final = expectation(description: "Second phrase delivered after stop")
+        let editor = NSTextView(frame: .zero)
+        var writes: [String] = []
+        let field = DictationTarget(isCurrent: { true }, insert: { text in
+            editor.setAccessibilitySelectedText(text)
+            writes.append(text)
+            if writes.count == 1 { live.fulfill() } else { final.fulfill() }
+            return true
+        })
+        let engine = DictationEngine(available: { true }, capture: { field },
+                                     makeStream: local.makeStream, transcribe: local.transcribe)
+        let hold = DictationHold()
+        let mic = SiriMicrophone(recognizer: engine, uptime: { 10 }) { _ in hold }
+        let product = RemoteModel.a2540.rawValue
+        mic.remoteChanged(RemoteIdentity(product: product, identifier: "fixture"))
+        func tap() {
+            mic.edge(down: true, destination: .dictation, product: product, tapThreshold: 0.4)
+            mic.edge(down: false, destination: .dictation, product: product, tapThreshold: 0.4)
+        }
+
+        tap()
+        hold.emit(.requested)
+        for frame in frames { hold.emit(.dictationFrame(frame, level: 0.5)) }
+        let silence = [Int16](repeating: 0, count: 320)
+        for _ in 0..<200 { hold.emit(.dictationFrame(silence, level: 0)) }
+        wait(for: [live], timeout: 10)
+        XCTAssertTrue(mic.handsFree)
+        XCTAssertEqual(hold.stops, 0)
+        XCTAssertEqual(writes.count, 1)
+        let first = try XCTUnwrap(writes.first)
+        XCTAssertEqual(first, first.trimmingCharacters(in: .whitespacesAndNewlines))
+
+        for frame in frames { hold.emit(.dictationFrame(frame, level: 0.5)) }
+        tap()
+        XCTAssertFalse(mic.handsFree)
+        XCTAssertEqual(hold.stops, 1)
+        XCTAssertEqual(writes, [first])
+        hold.emit(.cleanup(true))
+        wait(for: [final], timeout: 10)
+        XCTAssertEqual(mic.status, .idle)
+        XCTAssertEqual(writes.count, 2)
+        let second = try XCTUnwrap(writes.last)
+        XCTAssertEqual(second, " " + second.trimmingCharacters(in: .whitespacesAndNewlines))
+        XCTAssertEqual(editor.string, first + second)
+        for phrase in writes.map({ $0.lowercased() }) {
+            XCTAssertEqual(phrase.components(separatedBy: "quick brown fox").count, 2, phrase)
+            XCTAssertEqual(phrase.components(separatedBy: "lazy dog").count, 2, phrase)
+        }
+    }
+
+    @MainActor
+    func testNativeEnglishFromRemoteCodecThroughReleaseToField() throws {
+        let frames = try speechFrames()
         let model = TinyASR(directory: assets.appendingPathComponent("models"))
         let inserted = expectation(description: "One transcript delivered on the main queue")
         // Use a real AppKit editor without a window or cross-process access.

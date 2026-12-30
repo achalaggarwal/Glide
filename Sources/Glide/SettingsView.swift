@@ -193,7 +193,7 @@ struct SettingsView: View {
     }
 
     private func edit(_ input: Control) {
-        if input == .siri && model.dictating { section = .microphone }
+        if input == .siri && (model.dictating || model.handsFreeEnabled) { section = .microphone }
         else { editor = input }
     }
 
@@ -201,23 +201,24 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             ForEach(inputs) { input in
                 let value = model.assignment(input, app: app)
-                let dictates = input == .siri && model.dictating
+                let audio = input == .siri && (model.dictating || model.handsFreeEnabled)
+                let audioName = model.dictating ? "Dictate in English" : "Glide Microphone"
                 Button { edit(input) } label: {
                     HStack(spacing: 11) {
                         Image(systemName: input.symbol(hasClickpad: model.hasClickpad)).frame(width: 20).foregroundStyle(.secondary)
                         Text(input.label(hasClickpad: model.hasClickpad)).fontWeight(.medium)
                         Spacer(minLength: 8)
-                        if !dictates && !app.isEmpty && model.config.customized(input, app: app) {
+                        if !audio && !app.isEmpty && model.config.customized(input, app: app) {
                             Circle().fill(Color.accentColor).frame(width: 5, height: 5)
                         }
-                        Text(dictates ? "Dictate in English" : value.press.label)
-                            .foregroundStyle(!dictates && value.press == .none ? .tertiary : .secondary)
+                        Text(audio ? audioName : value.press.label)
+                            .foregroundStyle(!audio && value.press == .none ? .tertiary : .secondary)
                             .lineLimit(1).truncationMode(.middle).layoutPriority(-1)
-                        if !dictates && input == .siri && model.config.microphoneEnabled(for: model.remoteModel) {
+                        if !audio && input == .siri && model.config.microphoneEnabled(for: model.remoteModel) {
                             Image(systemName: "mic.fill").foregroundStyle(.secondary)
                                 .accessibilityLabel("Unmute Glide Microphone while held")
                         }
-                        if !dictates && value.hold != .none {
+                        if !audio && value.hold != .none {
                             Image(systemName: "timer").foregroundStyle(.secondary).help("Hold for " + value.hold.label)
                         }
                         Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))

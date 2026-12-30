@@ -23,9 +23,11 @@ enum RemoteMode {
         }
     }
 
-    func sendsMapping(for input: Control, remote: RemoteModel? = Self.voiceModel, dictate: Bool = false) -> Bool {
-        // Only the virtual input can run alongside a saved Siri shortcut.
-        self != .testButtons && !(input == .siri && remote != nil && (self == .testMicrophone || dictate))
+    func sendsMapping(for input: Control, remote: RemoteModel? = Self.voiceModel,
+                      dictate: Bool = false, handsFree: Bool = false) -> Bool {
+        // An audio toggle owns both edges. Never fire Spotlight or leave
+        // another dictation app's modifier held while the mic is latched.
+        self != .testButtons && !(input == .siri && remote != nil && (self == .testMicrophone || dictate || handsFree))
     }
 }
 
@@ -35,8 +37,9 @@ final class GlideModel: ObservableObject {
     @Published var config = Configuration() {
         didSet {
             if oldValue.pad != config.pad { touch.cancelStroke() }
-            if oldValue.dictates(for: remoteModel) != config.dictates(for: remoteModel) {
-                if let remoteModel { microphone.clearReloadOnHold(for: remoteModel) }
+            let routeChanged = oldValue.dictates(for: remoteModel) != config.dictates(for: remoteModel)
+            if routeChanged || oldValue.handsFreeEnabled(for: remoteModel) != handsFreeEnabled {
+                if routeChanged, let remoteModel { microphone.clearReloadOnHold(for: remoteModel) }
                 if mode == .normal {
                     cancelSiriMapping()
                     microphone.stop()
@@ -72,6 +75,7 @@ final class GlideModel: ObservableObject {
     @Published var previewGeneration: RemoteGeneration = .first
     var remoteModel: RemoteModel? { product.flatMap(RemoteModel.init(rawValue:)) }
     var dictating: Bool { config.dictates(for: remoteModel) }
+    var handsFreeEnabled: Bool { config.handsFreeEnabled(for: remoteModel) }
     func assignment(_ input: Control, app: String) -> Assignment {
         return config.assignment(input, app: app, remote: remoteModel)
     }
@@ -323,9 +327,11 @@ final class GlideModel: ObservableObject {
                 ? mode.microphoneDestination(enabled: config.microphoneEnabled(for: remoteModel), trusted: trusted,
                                              remote: remoteModel, dictate: dictating)
                 : nil
-            microphone.edge(down: down, destination: destination, product: product)
+            microphone.edge(down: down, destination: destination, product: product,
+                            tapThreshold: handsFreeEnabled && mode == .normal ? config.holdSeconds : nil)
         }
-        let sendMapping = canSend && mode.sendsMapping(for: input, remote: remoteModel, dictate: dictating)
+        let sendMapping = canSend && mode.sendsMapping(for: input, remote: remoteModel,
+                                                      dictate: dictating, handsFree: handsFreeEnabled)
         if input == .click || input.isRing {
             touch.click(down, at: time, input: input)
         }

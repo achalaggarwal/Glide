@@ -54,6 +54,17 @@ final class SiriMicrophone: ObservableObject {
     @Published private(set) var testFrames = 0
     @Published private(set) var presses = 0
     @Published private(set) var requested = false
+    @Published private(set) var handsFree = false
+    // Finish before the helper closes its independent 58–59 second
+    // diagnostics window. Never cycle Bluetooth to extend a session.
+    static let handsFreeSeconds = 55
+    // Mapping delays can be as long as 1.5 seconds. A long shortcut
+    // preference must never turn an ordinary mic hold into a toggle.
+    static let maximumTapSeconds = 0.4
+    private let uptime: () -> TimeInterval
+    private var tapDeadline: TimeInterval?
+    private var sessionDeadline: TimeInterval?
+    private var sessionTimer: DispatchSourceTimer?
     private enum ReloadTest { case off, armed, spent }
     @Published private var reloadTest = ReloadTest.off
     var reloadArmed: Bool { reloadTest == .armed }
@@ -131,22 +142,33 @@ final class SiriMicrophone: ObservableObject {
     convenience init() { self.init(preferences: .standard) { RemoteVoiceHold(remote: $0) } }
 
     init(preferences: UserDefaults? = nil, recognizer: DictationEngine = .local(),
+         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          makeHold: @escaping (RemoteIdentity) -> MicrophoneHold) {
         self.preferences = preferences
         self.recognizer = recognizer
+        self.uptime = uptime
         self.makeHold = makeHold
         reloadModels = Set(RemoteModel.allCases.filter {
             preferences?.string(forKey: Self.reloadKey($0)) == "confirmed"
         })
     }
 
-    func edge(down: Bool, destination: MicrophoneDestination?, product: Int?) {
+    func edge(down: Bool, destination: MicrophoneDestination?, product: Int?, tapThreshold: TimeInterval? = nil) {
         // HID only sends transitions. An up, even with no active capture,
         // must cancel a down that arrived during the previous cleanup.
         deferredInput = nil
+        if handsFree {
+            if down { stopHandsFree() }
+            return
+        }
+        let now = uptime()
         guard down, let destination, let product else {
             if current != nil {
-                if down { stop() } else { finishPress() }
+                if down { stop() }
+                else if let tapDeadline, now < tapDeadline, tapThreshold != nil,
+                        destination == currentDestination, product == selected?.product {
+                    continueAfterTap()
+                } else { finishPress() }
             }
             return
         }
@@ -159,7 +181,7 @@ final class SiriMicrophone: ObservableObject {
         reloadTest = destination == .meter && reload ? .spent : .off
         guard !cleanupFailed else { status = .failed("Check Bluetooth diagnostic settings"); return }
         if cleanupPending {
-            if destination == .virtualInput && reload { deferredInput = selected }
+            if destination == .virtualInput && reload && tapThreshold == nil { deferredInput = selected }
             return
         }
         if destination == .dictation {
@@ -168,6 +190,10 @@ final class SiriMicrophone: ObservableObject {
             dictation = DictationPress(target: target)
         }
         let clickpad = model.hasClickpad
+        if clickpad, destination != .meter, let tapThreshold, tapThreshold > 0 {
+            tapDeadline = now + min(tapThreshold, Self.maximumTapSeconds)
+            sessionDeadline = now + Double(Self.handsFreeSeconds)
+        }
         let hold = makeHold(selected)
         current = hold
         let press = UUID()
@@ -234,6 +260,10 @@ final class SiriMicrophone: ObservableObject {
                         self.status = .failed("One-minute hold limit reached")
                         return
                     }
+                    if self.handsFree && press.samples.count >= 1_600 {
+                        self.submit(press, final: false)
+                        guard self.current === hold else { return }
+                    }
                 }
                 guard destination.showsLevel else { return }
                 self.testFrames += 1
@@ -257,6 +287,68 @@ final class SiriMicrophone: ObservableObject {
         }
     }
 
+    private func continueAfterTap() {
+        tapDeadline = nil
+        if let press = dictation {
+            guard press.target.isCurrent, let stream = recognizer.makeStream?() else {
+                stop()
+                status = .failed("Can’t start continuous dictation")
+                return
+            }
+            press.stream = stream
+        }
+        handsFree = true
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 0.5, repeating: 0.5)
+        timer.setEventHandler { [weak self] in self?.checkHandsFree() }
+        sessionTimer = timer
+        timer.resume()
+    }
+
+    func checkHandsFree() {
+        guard handsFree, let sessionDeadline else { return }
+        if let press = dictation, !press.target.isCurrent {
+            stop()
+            status = .failed("Text field changed")
+        } else if uptime() >= sessionDeadline { stopHandsFree() }
+    }
+
+    func stopHandsFree() {
+        if handsFree { finishPress() }
+    }
+
+    /// Stream only settled phrases. Anything returned after Stop waits for
+    /// cleanup alongside the final words. Never type a speculative partial.
+    private func submit(_ press: DictationPress, final: Bool) {
+        guard let stream = press.stream else { return }
+        let samples = press.samples
+        press.samples = []
+        stream.submit(samples, final: final) { [weak self, weak press] result in
+            guard let self, let press, self.dictation === press else { return }
+            switch result {
+            case .failure:
+                self.stop()
+                self.status = .failed("Transcription failed")
+            case .success(let text):
+                if self.handsFree {
+                    if !text.isEmpty && !press.insert(text) {
+                        self.stop()
+                        self.status = .failed("Couldn’t insert text")
+                    }
+                } else {
+                    if !text.isEmpty {
+                        if !press.pendingText.isEmpty { press.pendingText += " " }
+                        press.pendingText += text
+                    }
+                    if final {
+                        press.result = .success(press.pendingText)
+                        self.deliverIfReady()
+                    }
+                }
+            }
+        }
+    }
+
     /// Both HID button-up and an in-band release finish the same press.
     /// A tap cancelled before the stream request is not a failed capture.
     private func finishPress() {
@@ -267,10 +359,14 @@ final class SiriMicrophone: ObservableObject {
         guard !cleanupFailed else { return }
         if emptyMeter { status = .failed(reason) }
         guard let press else { return }
-        guard !press.samples.isEmpty else { status = .failed(reason); return }
+        guard press.received > 0 else { status = .failed(reason); return }
         guard press.target.isCurrent else { status = .failed("Text field changed"); return }
         dictation = press
         status = .transcribing
+        if press.stream != nil {
+            submit(press, final: true)
+            return
+        }
         recognizer.transcribe(press.samples) { [weak self, weak press] result in
             guard let self, let press, self.dictation === press else { return }
             press.result = result
@@ -287,8 +383,8 @@ final class SiriMicrophone: ObservableObject {
         switch result {
         case .failure: status = .failed("Transcription failed")
         case .success(let text):
-            if text.isEmpty { status = .failed("No speech detected") }
-            else { status = press.target.insert(text) ? .idle : .failed("Couldn’t insert text") }
+            if text.isEmpty { status = press.didInsert ? .idle : .failed("No speech detected") }
+            else { status = press.insert(text) ? .idle : .failed("Couldn’t insert text") }
         }
     }
 
@@ -297,6 +393,11 @@ final class SiriMicrophone: ObservableObject {
     }
 
     func stop() {
+        sessionTimer?.cancel()
+        sessionTimer = nil
+        sessionDeadline = nil
+        tapDeadline = nil
+        if handsFree { handsFree = false }
         dictation = nil
         deferredInput = nil
         let hold = current
@@ -321,7 +422,7 @@ final class SiriMicrophone: ObservableObject {
         if status != .idle { status = .idle }
     }
 
-    deinit { current?.stop() }
+    deinit { sessionTimer?.cancel(); current?.stop() }
 }
 
 private extension MicrophoneDestination {

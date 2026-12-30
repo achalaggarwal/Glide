@@ -5,7 +5,7 @@ import CTinyASR
 
 /// Use one serial background queue per recognizer. Only the model survives a hold.
 final class TinyASR {
-    private enum Failure: Error { case unavailable, modelLoad, recognition }
+    private enum Failure: Error { case unavailable, modelLoad, recognition, finished }
     private static let modelName = "en-ru-uk.tzf"
     private static let vadName = "silero_vad.onnx"
     private static let bundledDirectory = Bundle.main.resourceURL?.appendingPathComponent("TinyASR")
@@ -34,14 +34,35 @@ final class TinyASR {
             let join: Bool?
         }
 
+        private struct Event: Decodable {
+            enum Kind: String, Decodable { case commit, partial, eou }
+            let type: Kind
+            let words: [Word]?
+        }
+
         private(set) var text = ""
 
         mutating func append(_ data: Data) throws {
-            let words = try JSONDecoder().decode([Word].self, from: data)
+            append(try JSONDecoder().decode([Word].self, from: data))
+        }
+
+        private mutating func append(_ words: [Word]) {
             for word in words where !word.text.isEmpty {
                 if !text.isEmpty && word.join != true { text.append(" ") }
                 text.append(word.text)
             }
+        }
+
+        // Only a commit is irrevocable. A pause can be followed by more
+        // speech and each partial supersedes the entire previous partial.
+        static func committed(_ data: Data) throws -> String {
+            let events = try JSONDecoder().decode([Event].self, from: data)
+            var delta = Transcript()
+            for event in events where event.type == .commit {
+                guard let words = event.words else { throw Failure.recognition }
+                delta.append(words)
+            }
+            return delta.text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
 
@@ -63,6 +84,66 @@ final class TinyASR {
         return loaded
     }
     #endif
+
+    func makeStream() throws -> Stream {
+        try Stream(owner: self)
+    }
+
+    /// One session per hold. Dropping a cancelled stream frees it without flushing speech.
+    final class Stream {
+        // The native session borrows the model until tinyasr_session_free.
+        private let owner: TinyASR
+        #if GLIDE_TINYASR
+        private var session: OpaquePointer?
+        #endif
+
+        fileprivate init(owner: TinyASR) throws {
+            self.owner = owner
+            #if GLIDE_TINYASR
+            let model = try owner.loadModel()
+            guard let session = tinyasr_session_new(model, "en", nil, 0, 0, nil, 0) else {
+                throw Failure.recognition
+            }
+            self.session = session
+            #else
+            throw Failure.unavailable
+            #endif
+        }
+
+        #if GLIDE_TINYASR
+        deinit {
+            if let session { tinyasr_session_free(session) }
+        }
+
+        private func committed(_ json: UnsafePointer<CChar>?) throws -> String {
+            guard let json else { throw Failure.recognition }
+            return try Transcript.committed(Data(bytes: json, count: strlen(json)))
+        }
+        #endif
+
+        func push(_ pcm: [Int16]) throws -> String {
+            #if GLIDE_TINYASR
+            guard let session else { throw Failure.finished }
+            guard !pcm.isEmpty else { return "" }
+            // Silent frames let the end-of-turn detector finalize a phrase.
+            let samples = pcm.map { Float($0) / 32_768 }
+            return try committed(tinyasr_session_push(session, samples, samples.count))
+            #else
+            throw Failure.unavailable
+            #endif
+        }
+
+        func finish() throws -> String {
+            #if GLIDE_TINYASR
+            guard let session else { throw Failure.finished }
+            self.session = nil
+            defer { tinyasr_session_free(session) }
+            return try committed(tinyasr_session_finish(session))
+            #else
+            throw Failure.unavailable
+            #endif
+        }
+    }
 
     /// One hold of 16 kHz mono PCM. File mode runs full-context recognition entirely in memory.
     func transcribe(_ pcm: [Int16]) throws -> String {

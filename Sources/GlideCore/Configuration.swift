@@ -101,10 +101,33 @@ public struct Configuration: Equatable, Codable {
     private var a1962AudioOptIn: Bool?
     private var a2540AudioOptIn: Bool?
     private var a2854AudioOptIn: Bool?
-    public var a3592AudioOptIn: Bool?
+    public var a3592AudioOptIn: Bool? {
+        didSet {
+            // Legacy callers can still change this flag directly.
+            if oldValue != a3592AudioOptIn { setHandsFreeEnabled(false, for: .a3592) }
+        }
+    }
     // Store local dictation separately. An older Glide reading this file
     // must never interpret a dictation opt-in as permission to unmute.
     private var dictationModels: [Int]?
+    // This stores a button preference only. Older clients can ignore it
+    // without changing the audio destination or granting microphone access.
+    private var handsFreeModels: [Int]?
+
+    public func handsFreeEnabled(for remote: RemoteModel?) -> Bool {
+        guard let remote, remote.hasClickpad, microphoneEnabled(for: remote) else { return false }
+        return handsFreeModels?.contains(remote.rawValue) == true
+    }
+
+    public mutating func setHandsFreeEnabled(_ enabled: Bool, for remote: RemoteModel) {
+        if enabled {
+            guard remote.hasClickpad, microphoneEnabled(for: remote), !handsFreeEnabled(for: remote) else { return }
+            handsFreeModels = (handsFreeModels ?? []) + [remote.rawValue]
+        } else {
+            handsFreeModels?.removeAll { $0 == remote.rawValue }
+            if handsFreeModels?.isEmpty == true { handsFreeModels = nil }
+        }
+    }
 
     public func dictates(for remote: RemoteModel?) -> Bool {
         guard let remote else { return false }
@@ -112,6 +135,7 @@ public struct Configuration: Equatable, Codable {
     }
 
     public mutating func enableDictation(for remote: RemoteModel) {
+        guard !dictates(for: remote) else { return }
         setMicrophoneEnabled(false, for: remote)
         dictationModels = (dictationModels ?? []) + [remote.rawValue]
     }
@@ -133,6 +157,9 @@ public struct Configuration: Equatable, Codable {
     }
 
     public mutating func setMicrophoneEnabled(_ enabled: Bool, for remote: RemoteModel) {
+        if !enabled || dictates(for: remote) || !microphoneEnabled(for: remote) {
+            setHandsFreeEnabled(false, for: remote)
+        }
         dictationModels?.removeAll { $0 == remote.rawValue }
         if dictationModels?.isEmpty == true { dictationModels = nil }
         switch remote {
@@ -145,6 +172,7 @@ public struct Configuration: Equatable, Codable {
     }
 
     public mutating func resetMicrophoneOptIns() {
+        handsFreeModels = nil
         dictationModels = nil
         a1513AudioOptIn = nil
         a1962AudioOptIn = nil

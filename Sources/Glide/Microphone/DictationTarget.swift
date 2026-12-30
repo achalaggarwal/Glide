@@ -14,13 +14,13 @@ struct DictationTarget {
 
     var isCurrent: Bool { Thread.isMainThread && check() }
 
-    func insert(_ text: String) -> Bool {
+    func insert(_ text: String, separate: Bool = false) -> Bool {
         // Dictation is a single utterance. Never turn whitespace into a
         // submit, tab or other keyboard command.
         let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !line.isEmpty, !line.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }),
               isCurrent else { return false }
-        return write(line)
+        return write(separate ? " " + line : line)
     }
 
     static func capture() -> Self? {
