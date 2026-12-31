@@ -8,6 +8,13 @@ import OSLog
 protocol MicrophoneHold: AnyObject {
     func start(_ destination: MicrophoneDestination, reloadBluetooth: Bool, event: @escaping (MicrophoneEvent) -> Void)
     func stop()
+    func stopIfWaitingForAudio() -> Bool
+    var retryStillValid: Bool { get }
+}
+
+extension MicrophoneHold {
+    func stopIfWaitingForAudio() -> Bool { false }
+    var retryStillValid: Bool { false }
 }
 
 enum MicrophoneDestination { case meter, virtualInput, dictation }
@@ -33,6 +40,16 @@ final class SiriMicrophone: ObservableObject {
     var canRepeatReloadTest: Bool { reloadTest == .spent && current == nil }
     @Published private var pendingCleanup: UUID?
     private var deferredInput: RemoteIdentity?
+    private enum Retry {
+        case off, armed, detaching(until: TimeInterval)
+    }
+    private var retry = Retry.off
+    private var detaching: Bool {
+        if case .detaching = retry { return true }
+        return false
+    }
+    private let uptime: () -> TimeInterval
+    private let schedule: (TimeInterval, @escaping () -> Void) -> Void
     var cleanupPending: Bool { pendingCleanup != nil }
     @Published private(set) var cleanupFailure: String?
     var cleanupFailed: Bool { cleanupFailure != nil }
@@ -108,6 +125,7 @@ final class SiriMicrophone: ObservableObject {
 
     private func saveReloadChoice(_ choice: ReloadChoice?, for model: RemoteModel) {
         if choice != .confirmed && deferredInput?.product == model.rawValue { deferredInput = nil }
+        if choice != .confirmed && selectedModel == model { cancelRetry() }
         reloadChoices[model] = choice
         preferences?.set(choice?.rawValue, forKey: Self.reloadKey(model))
     }
@@ -137,10 +155,16 @@ final class SiriMicrophone: ObservableObject {
     convenience init() { self.init(preferences: .standard) { RemoteVoiceHold(remote: $0) } }
 
     init(preferences: UserDefaults? = nil, recognizer: DictationEngine = .local(),
+         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void = { delay, work in
+             DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+         },
          makeHold: @escaping (RemoteIdentity) -> MicrophoneHold) {
         self.preferences = preferences
         if let preferences { dictationSettings = DictationSettings.load(from: preferences) }
         self.recognizer = recognizer
+        self.uptime = uptime
+        self.schedule = schedule
         self.makeHold = makeHold
         for model in RemoteModel.allCases {
             guard let stored = preferences?.object(forKey: Self.reloadKey(model)) else { continue }
@@ -155,6 +179,9 @@ final class SiriMicrophone: ObservableObject {
         if destination != nil || current != nil {
             Self.log.info("Siri \(down ? "down" : "up", privacy: .public)")
         }
+        // Any edge ends the original physical hold's permission to retry.
+        // A new virtual-input down can still wait for its own turn below.
+        if detaching { stop() }
         guard down, let destination, let product else {
             if current != nil {
                 if down { stop() }
@@ -174,6 +201,7 @@ final class SiriMicrophone: ObservableObject {
             if destination == .virtualInput && reload { deferredInput = selected }
             return
         }
+        let deadline = uptime() + 60
         if destination == .dictation {
             guard recognizer.available() else { status = .failed("TinyASR unavailable"); return }
             let press = DictationPress(target: recognizer.capture(), settings: dictationSettings,
@@ -187,7 +215,13 @@ final class SiriMicrophone: ObservableObject {
                 if !draft.isEmpty { self.showPreview(press) }
             }
         }
+        startCapture(destination, selected: selected, model: model, reload: reload, deadline: deadline)
+    }
+
+    private func startCapture(_ destination: MicrophoneDestination, selected: RemoteIdentity, model: RemoteModel,
+                              reload: Bool, deadline: TimeInterval, retried: Bool = false) {
         let clickpad = model.hasClickpad
+        retry = !retried && clickpad && reload && destination != .meter ? .armed : .off
         let hold = makeHold(selected)
         current = hold
         let press = UUID()
@@ -195,8 +229,17 @@ final class SiriMicrophone: ObservableObject {
         currentDestination = destination
         testFrames = 0
         requested = false
-        status = .starting
-        if destination == .dictation { isDictating = true }
+        if !retried {
+            status = .starting
+            if destination == .dictation { isDictating = true }
+        } else {
+            // A new transport gets a fresh lease, never a fresh hold limit.
+            schedule(max(0, deadline - uptime())) { [weak self] in
+                guard let self, self.pendingCleanup == press, self.current != nil else { return }
+                self.stop()
+                self.status = .failed("One-minute hold limit reached")
+            }
+        }
         if destination == .meter {
             presses += 1
             levels = []
@@ -210,6 +253,7 @@ final class SiriMicrophone: ObservableObject {
                 guard let self, let hold, self.current === hold else { return }
                 self.level = 0
             }
+            levelExpiry?.cancel()
             levelExpiry = timer
             timer.resume()
         }
@@ -221,6 +265,18 @@ final class SiriMicrophone: ObservableObject {
                 guard self.pendingCleanup == press else { return }
                 self.pendingCleanup = nil
                 if ok == true {
+                    if case .detaching(let until) = self.retry {
+                        guard let hold, self.current === hold, hold.retryStillValid, self.selected == selected,
+                              self.reloadOnHold, self.uptime() < until else {
+                            self.stop()
+                            self.status = .failed("Remote stream stopped")
+                            return
+                        }
+                        Self.log.info("No remote audio. Retrying guarded reload after confirmed cleanup")
+                        self.startCapture(destination, selected: selected, model: model,
+                                          reload: true, deadline: deadline, retried: true)
+                        return
+                    }
                     self.deliverIfReady()
                     if let device = self.deferredInput, self.selected == device, self.reloadOnHold {
                         self.edge(down: true, destination: .virtualInput, product: device.product)
@@ -245,11 +301,18 @@ final class SiriMicrophone: ObservableObject {
             switch event {
             case .cleanup: break
             case .requested:
+                guard !self.requested else { return }
                 self.requested = true
+                if case .armed = self.retry { self.watchForAudio(press: press, deadline: deadline) }
             case .pending(let reason):
                 if destination == .meter && self.testFrames == 0 { self.pendingMeterReason = reason }
-            case .live: self.status = .live
+            case .live:
+                guard !self.detaching else { self.stop(); return }
+                self.retry = .off
+                self.status = .live
             case .level(let value), .dictationFrame(_, let value):
+                guard !self.detaching else { self.stop(); return }
+                self.retry = .off
                 if case .dictationFrame(let samples, _) = event {
                     guard destination == .dictation, let press = self.dictation else { return }
                     guard press.append(samples) else {
@@ -282,6 +345,25 @@ final class SiriMicrophone: ObservableObject {
                 if !clickpad { self.onRelease() }
             }
         }
+    }
+
+    private func watchForAudio(press: UUID, deadline: TimeInterval) {
+        let due = uptime() + 1.5
+        schedule(1.5) { [weak self] in
+            guard let self, self.pendingCleanup == press, case .armed = self.retry,
+                  let hold = self.current, self.reloadOnHold, self.status == .starting else { return }
+            let now = self.uptime()
+            guard now < min(due + 1, deadline) else { return }
+            // Keep the original press alive. Its matching end reply alone
+            // can start a new transport, after the helper's reader has exited.
+            self.retry = .detaching(until: min(now + 3, deadline))
+            if !hold.stopIfWaitingForAudio() { self.retry = .off }
+        }
+    }
+
+    private func cancelRetry() {
+        if detaching { stop() }
+        else { retry = .off }
     }
 
     private func showPreview(_ press: DictationPress) {
@@ -349,6 +431,7 @@ final class SiriMicrophone: ObservableObject {
         // Returning to the original app must never restore a cancelled Paste.
         // The user can still retrieve the completed hold in Transcriptions.
         dictation?.target = nil
+        if dictation != nil { cancelRetry() }
     }
 
     private func endDictation() {
@@ -365,7 +448,8 @@ final class SiriMicrophone: ObservableObject {
 
     private func stopCapture() {
         deferredInput = nil
-        let hold = current
+        let hold = detaching ? nil : current
+        retry = .off
         current = nil
         hold?.stop()
         if currentDestination == .meter {
@@ -453,6 +537,30 @@ final class RemoteVoiceStream {
     func stop() { output?.stop() }
 }
 
+/// A helper renewal reports the absence of frames every 400 ms. An error,
+/// unsupported packet, or even one undecodable voice frame vetoes the retry.
+struct ClickpadFeed {
+    private(set) var eligible = true
+    private var lastReport: TimeInterval?
+
+    mutating func cancel() { eligible = false }
+
+    mutating func pending(_ reason: String, product: Int, at now: TimeInterval) {
+        guard let model = ClickpadMicrophone.modelNumber(for: product),
+              reason == "No PacketLogger output" || reason == "No incoming packets" ||
+              reason == "No \(model) match" || reason == "No \(model) audio" else {
+            cancel()
+            return
+        }
+        lastReport = now
+    }
+
+    func canRetry(at now: TimeInterval) -> Bool {
+        guard eligible, let lastReport else { return false }
+        return now >= lastReport && now - lastReport <= 0.8
+    }
+}
+
 /// Keep device discovery, HAL setup, HID and decoding off the
 /// button/trackpad run loop. Serialize teardown before any subsequent start.
 final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
@@ -460,6 +568,8 @@ final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
     private let connection: NSXPCConnection
     private let lock = NSLock()
     private var cancelled = false
+    private var feed = ClickpadFeed()
+    var retryStillValid: Bool { lock.withLock { feed.eligible } }
     private var active: Bool { lock.withLock { !cancelled } }
     private var heartbeat: DispatchSourceTimer?
     private var report: ((MicrophoneEvent) -> Void)?
@@ -491,10 +601,11 @@ final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
         connection.exportedObject = self
         connection.interruptionHandler = { [weak self] in
             // A replacement helper cannot acknowledge this session.
-            self?.connection.invalidate()
             self?.failed("Microphone helper interrupted")
+            self?.connection.invalidate()
         }
         connection.invalidationHandler = { [weak self] in
+            if let self { self.lock.withLock { if !self.cancelled { self.feed.cancel() } } }
             Self.queue.async { [weak self] in
                 guard let self else { return }
                 self.finish(.failed(self.beginSent ? "Microphone helper interrupted" : MicrophoneAccess.unavailable))
@@ -579,6 +690,7 @@ final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
                 // Only address the matching microphone, never management,
                 // radio, IR, buttons or the digitizer.
                 self.inputRequestDeclined = !self.enableClickpadInput(microphone)
+                if self.inputRequestDeclined { self.lock.withLock { self.feed.cancel() } }
             } else if self.device != nil {
                 let result = self.stream(true)
                 guard result == kIOReturnSuccess else {
@@ -597,6 +709,7 @@ final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
     }
 
     func pending(_ reason: String) {
+        lock.withLock { feed.pending(reason, product: remote.product, at: ProcessInfo.processInfo.systemUptime) }
         Self.queue.async {
             guard self.active, self.started, !self.live else { return }
             if self.inputRequestDeclined && reason == "No PacketLogger output" {
@@ -619,6 +732,9 @@ final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
     }
 
     func speech(_ frame: Data) {
+        // Mark receipt before queueing the decoder. The watchdog must never
+        // mistake a queued frame or a silent Opus packet for a missing stream.
+        lock.withLock { feed.cancel() }
         Self.queue.async { [self] in
             guard self.active, self.started else { return }
             guard let event = self.audio?.process(frame) else {
@@ -634,8 +750,15 @@ final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
         }
     }
 
-    func released() { Self.queue.async { self.finish(.released) } }
-    func failed(_ message: String) { Self.queue.async { self.finish(.failed(message)) } }
+    func released() {
+        lock.withLock { feed.cancel() }
+        Self.queue.async { self.finish(.released) }
+    }
+
+    func failed(_ message: String) {
+        lock.withLock { feed.cancel() }
+        Self.queue.async { self.finish(.failed(message)) }
+    }
 
     private func finish(_ event: MicrophoneEvent) {
         guard active else { return }
@@ -643,14 +766,19 @@ final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
         DispatchQueue.main.async { self.report?(event) }
     }
 
-    func stop() {
+    func stop() { _ = stop(waitingOnly: false) }
+
+    func stopIfWaitingForAudio() -> Bool { stop(waitingOnly: true) }
+
+    private func stop(waitingOnly: Bool) -> Bool {
         let first = lock.withLock {
             if cancelled { return false }
+            if waitingOnly && !feed.canRetry(at: ProcessInfo.processInfo.systemUptime) { return false }
             cancelled = true
             audio?.mute()
             return true
         }
-        guard first else { return }
+        guard first else { return false }
         Self.queue.async {
             self.heartbeat?.cancel()
             // Request diagnostic cleanup before potentially blocking HAL teardown.
@@ -678,6 +806,7 @@ final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
             self.audio?.stop()
             self.lock.withLock { self.audio = nil }
         }
+        return true
     }
 
     private func enableClickpadInput(_ microphone: IOHIDDevice) -> Bool {
