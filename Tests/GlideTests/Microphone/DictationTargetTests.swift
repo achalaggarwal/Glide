@@ -1,9 +1,9 @@
 import AppKit
+import Carbon.HIToolbox
 import XCTest
 @testable import Glide
 
-/// All focus queries and writes are simulated. No Accessibility permission
-/// or foreground app is required.
+/// Use private pasteboards and collect events without posting to any app.
 final class DictationTargetTests: XCTestCase {
     func testInsertRechecksFocusAndNeverRetries() {
         var focused = true
@@ -33,34 +33,45 @@ final class DictationTargetTests: XCTestCase {
         XCTAssertEqual(written, ["Café 👩🏽‍💻 こんにちは!"])
     }
 
-    func testRejectsSecureDisabledReadOnlyAndAmbiguousTargets() {
-        typealias Method = DictationTarget.Method
-        for role in [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole] {
-            XCTAssertEqual(Method(role: role, subrole: nil, enabled: true, writableSelection: true,
-                                  writableValue: true, hasRange: true), .replaceSelection)
-            XCTAssertEqual(Method(role: role, subrole: nil, enabled: true, writableSelection: false,
-                                  writableValue: true, hasRange: true), .type)
-            XCTAssertNil(Method(role: role, subrole: kAXSecureTextFieldSubrole, enabled: true,
-                                writableSelection: true, writableValue: true, hasRange: true))
-            XCTAssertNil(Method(role: role, subrole: nil, enabled: false, writableSelection: true,
-                                writableValue: true, hasRange: true))
-            XCTAssertNil(Method(role: role, subrole: nil, enabled: true, writableSelection: false,
-                                writableValue: false, hasRange: true))
-            XCTAssertNil(Method(role: role, subrole: nil, enabled: true, writableSelection: false,
-                                writableValue: true, hasRange: false))
+    func testEachPhraseIsOnTheClipboardBeforeOneCommandVWithoutSubmit() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        var events: [CGEvent] = []
+        var pasted: [String?] = []
+        let target = DictationTarget.pasteTarget(board: board, isCurrent: { true }) { event in
+            events.append(event)
+            if event.type == .keyDown { pasted.append(board.string(forType: .string)) }
         }
-        for role in [kAXStaticTextRole, kAXButtonRole, "AXWebArea", kAXGroupRole] {
-            XCTAssertNil(Method(role: role, subrole: nil, enabled: true, writableSelection: true,
-                                writableValue: true, hasRange: true))
-        }
+        XCTAssertTrue(target.insert("  Café\n☕️  "))
+        XCTAssertTrue(target.insert("Second phrase.", separate: true))
+        XCTAssertEqual(pasted, ["Café ☕️", " Second phrase."])
+        XCTAssertEqual(board.string(forType: .string), " Second phrase.")
+        XCTAssertEqual(events.map(\.type), [.keyDown, .keyUp, .keyDown, .keyUp])
+        XCTAssertTrue(events.allSatisfy {
+            $0.flags == .maskCommand && $0.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_ANSI_V)
+        })
     }
 
-    func testTypingStopsBetweenChunksWhenFocusChanges() {
-        var events: [CGEvent] = []
-        let complete = DictationTarget.type(String(repeating: "a", count: 64),
-                                             isCurrent: { events.isEmpty }, post: { events.append($0) })
-        XCTAssertFalse(complete)
-        XCTAssertEqual(events.map(\.type), [.keyDown, .keyUp])
-        XCTAssertTrue(events.allSatisfy { $0.flags.isEmpty })
+    func testInactiveAppLeavesClipboardAndKeyboardUntouched() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        board.clearContents()
+        XCTAssertTrue(board.setString("Previous copy", forType: .string))
+        let before = board.changeCount
+        let target = DictationTarget.pasteTarget(board: board, isCurrent: { false }) { _ in XCTFail() }
+        XCTAssertFalse(target.insert("Stale result"))
+        XCTAssertEqual(board.changeCount, before)
+        XCTAssertEqual(board.string(forType: .string), "Previous copy")
+    }
+
+    func testApplicationChangeDuringClipboardWriteCancelsPaste() {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let before = board.changeCount
+        let target = DictationTarget.pasteTarget(board: board, isCurrent: {
+            board.changeCount == before
+        }) { _ in XCTFail("Never paste into a newly activated app") }
+        XCTAssertFalse(target.insert("Final phrase"))
+        XCTAssertEqual(board.string(forType: .string), "Final phrase")
     }
 }

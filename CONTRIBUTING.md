@@ -13,7 +13,7 @@ dist/Glide.app/Contents/MacOS/Glide --benchmark
 
 Quit the running app before replacing it. Tests exercise synthetic input and inspect generated Quartz events in memory. A paired remote is optional for the automated tests.
 
-The diagnostic checks Accessibility, touch framework symbols, matching HID interfaces and remote battery levels without claiming the remote. A terminal process may report a different permission state from the running app. The benchmark constructs events in memory and excludes Bluetooth transport, scheduling and system event delivery.
+The diagnostic checks Accessibility, Input Monitoring, touch framework symbols, matching HID interfaces and remote battery levels without claiming the remote. When the installed helper matches, it also checks access over XPC without starting capture. Run `/Applications/Glide.app/Contents/MacOS/Glide --diagnose` to check the installed client. A terminal process may report a different permission state from the running app. The benchmark constructs events in memory and excludes Bluetooth transport, scheduling and system event delivery.
 
 ## TinyASR preview
 
@@ -26,11 +26,15 @@ GLIDE_BUNDLE_ID=local.glide.remote Scripts/build.sh --tinyasr
 dist/TinyASR/Glide.app/Contents/MacOS/Glide --verify-setup
 ```
 
+If Homebrew’s Rust compiler shadows the dual-target rustup toolchain, run `export PATH="$(dirname "$(rustup which cargo)"):$PATH"` before building.
+
 The first build fetches [pinned TinyASR source](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84), Telegram’s [English pack](https://huggingface.co/TelegramMessenger/TinyASR) and Silero VAD into `.build/tinyasr`. The script checks both compressed model files against SHA-256 digests, builds the C API offline and bundles the uncompressed models and licenses. Normal builds need neither Rust nor these downloads. The native test uses macOS’s Samantha voice to exercise synthetic speech through Speex, TinyASR and an in-memory AppKit text view.
 
-Only installing the preview’s microphone package replaces the app and helper in their system locations. The helper pins the client signature. Use a matching bundle identifier and keep a copy of the release download for rollback. To revert, select **Off**, quit the preview, then use the release app’s **Quit & Update…** to restore its matching helper.
+Only installing the preview’s microphone package replaces the app and helper in their system locations. The helper pins the client signature. Use a matching bundle identifier and keep a copy of the release download for rollback. To revert, turn off dictation and virtual input, quit the preview, then use the release app’s **Quit & Update…** to restore its matching helper.
 
-For a live check, use a disposable TextEdit document. Speak once at a cursor and once over selected text. Check that each release produces a single insertion and the clipboard is unchanged. Repeat while switching fields, switching apps and pausing Glide. None of those interruptions should insert text. Confirm the saved shortcut still works after choosing **Off**.
+For a live check, enable **Transcriptions → Dictate in English** and use a disposable TextEdit document and clipboard contents. Verify each release replaces the clipboard with a single line using `.currentHostOnly` and sends Command-V at the original foreground app’s current focus. Glide must never read the clipboard or press Return. Check that secure input and switching apps block automatic paste. Switching apps should also stop hands-free dictation. Confirm the saved shortcut works after turning dictation off.
+
+Keep **Transcriptions** open to check the live draft. Only settled phrases should reach the clipboard during **Tap to toggle**. Verify one history entry per completed session, newest first, including when no editable field is detected, paste is blocked or the app ignores Command-V. Check that entries survive a relaunch, the copy button copies one entry and **Delete…** removes only the selected entry. Keep test text disposable and out of logs.
 
 ## Local signing
 
@@ -71,7 +75,9 @@ The [microphone preview](Microphone/README.md) is part of the main Swift package
 
 For offline audio tests, cover A1513 Speex, A1962 Opus and its strict Speex fallback, and the shared clickpad Opus format for A2540, A2854 and A3592. Reject malformed packets and unrelated sources. Check that changing models never transfers microphone or reload consent.
 
-For a manual reload test, use the matching installed app and helper only when a Bluetooth interruption is safe. When testing an A1962, disconnect other first-generation remotes. Check the Bluetooth service PID and start time before testing. Try **Test with Reload…**, then **Test Again…**. Each requires confirmation. Choose **Stop Test** and explicitly enable both microphone switches for that model. Hold Siri until the virtual input is live, release and immediately repeat. Stop on any disconnect or cleanup error.
+For a manual reload test, use the matching installed app and helper only when a Bluetooth interruption is safe. When testing an A1962, disconnect other first-generation remotes. Check the Bluetooth service PID and start time before testing. Verify **Test…** never reloads, then try **Test with Reload…** and **Test Again…**. Each reload requires confirmation. Choose **Stop Test** and enable **Microphone → Unmute while holding Siri**. Confirm reload is on before testing guarded holds. Hold Siri until the virtual input is live, release and immediately repeat. Stop on any disconnect or cleanup error.
+
+Check the first audio confirmation warns about guarded reload and defaults it on for each supported model. Existing audio users should retain their reload choice. Verify an explicit Off survives disabling and re-enabling audio, and changing between virtual input and dictation leaves the reload setting unchanged.
 
 Verify audio on each hold, mute on release, an unchanged service instance and no leftover `HCITraces` preference. In the local system log, PacketLogger’s XPC peer should disconnect before live HCI tracing switches off. Check this order on A1513 even when the release arrives in the audio stream. If the service restarts, the 30-second startup guard must still reject a reload.
 
@@ -82,6 +88,8 @@ Ship new features in the standard Glide app. Test their entry points in the down
 From a clean Git checkout, run `./Scripts/source-release.sh`. It exports HEAD, runs the full test suite, builds the universal app and checks the unpacked ZIP. The `--verify-setup` check requires the Microphone tab, an off-by-default microphone and an intact bundled installer. It stages a temporary copy without opening Installer or accessing hardware. The script also checks both client signatures against the helper’s pins, checks for local paths and runs an offline benchmark. It leaves your local `dist/Glide.app` alone.
 
 The build embeds an administrator-only removal package in the client before signing. It exercises removal in a non-root fixture directory with service and preference calls stubbed. The install package contains that signed client. This lets the helper pin both architecture signatures of the installed app. After adding the installer and its digest, the script signs the download again. A second component installs a root-owned copy of the same setup package and its digest for reinstall. It excludes itself and the Apple runtime. Changing the installed client requires rebuilding the package.
+
+The [postinstall script](Microphone/Installer/postinstall) waits for launchd to remove the old job, registers the replacement and verifies its presence. Setup checks the running client’s access over XPC. Each capture checks its own connection before sending `begin`. After `begin`, only a positive cleanup reply from that connection can clear the hold.
 
 Use the versioned `-macOS.zip` and `-source.zip` files in `dist/` and their matching SHA-256 checksums. Review the source, commit metadata and screenshots for personal data before publishing. Use generic sRGB for screenshots to avoid embedding display hardware profiles. Release builds use the default bundle identifier and an ad hoc signature.
 

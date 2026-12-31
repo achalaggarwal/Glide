@@ -227,7 +227,7 @@ final class ClickpadVoiceTests: XCTestCase {
 
     func testFailureBeforeBeginDoesNotContactHelperOrBlockNextHold() {
         var confirmed: Bool?
-        CleanupReceipt.request(beginSent: false) { _ in
+        HelperReply.cleanup(beginSent: false) { _ in
             XCTFail("No diagnostics were requested")
         } completion: { confirmed = $0 }
         XCTAssertEqual(confirmed, true)
@@ -235,13 +235,13 @@ final class ClickpadVoiceTests: XCTestCase {
 
     func testEveryBeginNeedsPositiveCleanupEvenBeforePreparedAndResolvesOnce() {
         for response: Bool? in [nil, false, true] {
-            var results: [Bool] = []
-            CleanupReceipt.request(beginSent: true) { receipt in
+            var results: [Bool?] = []
+            HelperReply.cleanup(beginSent: true) { receipt in
                 receipt.finish(response)
                 receipt.finish(true)
                 receipt.finish(nil)
             } completion: { results.append($0) }
-            XCTAssertEqual(results, [response == true])
+            XCTAssertEqual(results, [response])
         }
     }
 
@@ -262,8 +262,8 @@ final class ClickpadVoiceTests: XCTestCase {
             XCTAssertEqual(mic.level, 0)
             XCTAssertEqual(hold.starts.count, 1)
             let timeout = expectation(description: "Missing end reply pauses audio")
-            var delayed: CleanupReceipt?
-            CleanupReceipt.request(beginSent: true, timeout: .milliseconds(10)) { delayed = $0 } completion: { ok in
+            var delayed: HelperReply?
+            HelperReply.cleanup(beginSent: true, timeout: .milliseconds(10)) { delayed = $0 } completion: { ok in
                 DispatchQueue.main.async {
                     hold.emit(.cleanup(ok))
                     timeout.fulfill()
@@ -272,9 +272,63 @@ final class ClickpadVoiceTests: XCTestCase {
             wait(for: [timeout], timeout: 1)
             try XCTUnwrap(delayed).finish(true)
             XCTAssertTrue(mic.cleanupFailed)
+            XCTAssertEqual(mic.cleanupFailure, "Helper didn’t confirm cleanup")
             XCTAssertFalse(mic.cleanupPending)
             mic.edge(down: true, destination: destination, product: remote.product)
             XCTAssertEqual(hold.starts.count, 1)
+        }
+    }
+
+    func testNewAudioConfirmationDefaultsToReloadOnEveryRemoteExceptForTheOrdinaryMeter() {
+        let target = DictationTarget(isCurrent: { true }, insert: { _ in XCTFail(); return false })
+        let engine = DictationEngine(available: { true }, capture: { target }) { _, _, _ in XCTFail() }
+        for model in RemoteModel.allCases {
+            let hold = Hold()
+            let mic = SiriMicrophone(recognizer: engine) { _ in hold }
+            mic.restoreReloadChoices(for: [])
+            mic.confirmAudio(for: model)
+            mic.remoteChanged(RemoteIdentity(product: model.rawValue, identifier: "fixture"))
+            XCTAssertFalse(mic.reloadOnHold)
+            XCTAssertTrue(mic.willReloadOnEnable(for: model))
+            mic.confirmAudio(for: model)
+            XCTAssertTrue(mic.reloadOnHold)
+            XCTAssertTrue(hold.starts.isEmpty)
+            for route in [MicrophoneDestination.virtualInput, .dictation, .meter] {
+                mic.edge(down: true, destination: route, product: model.rawValue,
+                         tapThreshold: model.hasClickpad ? 0.4 : nil)
+                XCTAssertEqual(hold.starts.last, route)
+                XCTAssertEqual(hold.reload, route != .meter)
+                mic.stop()
+                hold.emit(.cleanup(true))
+            }
+        }
+    }
+
+    func testLegacyAndExplicitOffSurviveReopeningAndNewAudioConfirmations() throws {
+        let name = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { prefs.removePersistentDomain(forName: name) }
+        prefs.set("confirmed", forKey: "a2540ReloadOnVirtualInput")
+        let mic = SiriMicrophone(preferences: prefs) { _ in Hold() }
+        mic.restoreReloadChoices(for: [.a2540, .a3592])
+        mic.remoteChanged(remote)
+        XCTAssertFalse(mic.reloadOnHold)
+        XCTAssertFalse(mic.willReloadOnEnable(for: .a3592))
+        mic.remoteChanged(RemoteIdentity(product: RemoteModel.a2540.rawValue, identifier: "fixture"))
+        XCTAssertTrue(mic.reloadOnHold)
+        mic.setReloadOnHold(false)
+        mic.clearReloadOnHold(for: .a2540)
+        mic.clearReloadOnHold(for: .a3592)
+
+        let reopened = SiriMicrophone(preferences: prefs) { _ in Hold() }
+        reopened.restoreReloadChoices(for: [])
+        for model in [RemoteModel.a2540, .a3592] {
+            reopened.remoteChanged(RemoteIdentity(product: model.rawValue, identifier: "fixture"))
+            XCTAssertFalse(reopened.willReloadOnEnable(for: model))
+            reopened.confirmAudio(for: model)
+            XCTAssertFalse(reopened.reloadOnHold)
+            reopened.setReloadOnHold(true)
+            XCTAssertTrue(reopened.reloadOnHold)
         }
     }
 
@@ -325,8 +379,12 @@ final class ClickpadVoiceTests: XCTestCase {
         relaunched.edge(down: false, destination: nil, product: nil)
         final.emit(.cleanup(false))
         XCTAssertFalse(relaunched.reloadOnHold)
+        relaunched.setReloadOnHold(true)
+        XCTAssertFalse(relaunched.reloadOnHold)
         let reopened = makeMic()
         reopened.remoteChanged(remote)
+        XCTAssertFalse(reopened.willReloadOnEnable(for: .a3592))
+        reopened.confirmAudio(for: .a3592)
         XCTAssertFalse(reopened.reloadOnHold)
     }
 

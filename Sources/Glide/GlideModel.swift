@@ -38,12 +38,9 @@ final class GlideModel: ObservableObject {
         didSet {
             if oldValue.pad != config.pad { touch.cancelStroke() }
             let routeChanged = oldValue.dictates(for: remoteModel) != config.dictates(for: remoteModel)
-            if routeChanged || oldValue.handsFreeEnabled(for: remoteModel) != handsFreeEnabled {
-                if routeChanged, let remoteModel { microphone.clearReloadOnHold(for: remoteModel) }
-                if mode == .normal {
-                    cancelSiriMapping()
-                    microphone.stop()
-                }
+            if mode == .normal, routeChanged || oldValue.handsFreeEnabled(for: remoteModel) != handsFreeEnabled {
+                cancelSiriMapping()
+                microphone.stop()
             }
             let previous = oldValue.enabledMicrophoneModels
             if previous != config.enabledMicrophoneModels {
@@ -86,6 +83,8 @@ final class GlideModel: ObservableObject {
     @Published private(set) var hidError: IOReturn?
     @Published var issue: String?
     var microphone = SiriMicrophone()
+    private(set) lazy var transcriptions = TranscriptionHistory(
+        directory: settingsURL.deletingLastPathComponent().appending(path: "Transcriptions"))
     private var running = false
     @Published var paused = false {
         didSet {
@@ -126,6 +125,7 @@ final class GlideModel: ObservableObject {
     }
     var windowVisible = false {
         didSet {
+            microphone.previewEnabled = windowVisible
             if !windowVisible {
                 endMicrophoneTest()
                 if testing { testing = false }
@@ -190,9 +190,7 @@ final class GlideModel: ObservableObject {
     }
 
     func start() {
-        for model in RemoteModel.allCases where !config.microphoneEnabled(for: model) {
-            microphone.clearReloadOnHold(for: model)
-        }
+        microphone.restoreReloadChoices(for: config.enabledMicrophoneModels)
         trusted = AXIsProcessTrusted()
         frontApp = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
         reader.onConnection = { [weak self] id, error in
@@ -209,10 +207,12 @@ final class GlideModel: ObservableObject {
             if let id, self.capturing, error == nil { self.startTouch(product: id) }
         }
         reader.onEdge = { [weak self] control, down in self?.edge(control, down: down) }
+        microphone.onTranscription = { [weak self] in self?.transcriptions.record($0) }
         microphone.onRelease = { [weak self] in self?.reader.voiceReleased() }
         microphone.onStreamLost = { [weak self] in self?.cancelSiriMapping() }
         microphone.onCleanupFailure = { [weak self] in
-            self?.issue = "Microphone paused. Glide couldn’t verify Bluetooth diagnostics cleanup. Check Bluetooth diagnostic settings before testing again."
+            guard let reason = self?.microphone.cleanupFailure else { return }
+            self?.issue = "Microphone paused. \(reason). Verify Bluetooth diagnostics before testing again."
         }
         output.onError = { [weak self] in self?.issue = $0 }
         pad.onFrame = { [weak self] in self?.sample($0, $1, $2, $3) }

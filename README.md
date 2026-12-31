@@ -69,19 +69,25 @@ Glide works with one remote at a time and targets macOS 14 or later. For either 
 
 The [TinyASR build](CONTRIBUTING.md#tinyasr-preview) adds optional English dictation. The 0.5.4 release and default build omit the model.
 
-1. Use the preview’s matching [microphone setup](#microphone-setup), allow Accessibility and connect your remote.
-2. Choose **Microphone → Hold Siri → Dictate in English**. Confirm for that remote model. The saved Siri shortcut pauses and Glide leaves the virtual input muted.
-3. Focus an editable field, hold Siri, speak and release. Keep the field focused until the menu bar returns to the remote icon. Glide inserts the final text at the cursor or replaces the selection. It never presses Return or uses your clipboard.
+1. Install the preview’s matching [audio helper](#microphone-setup), allow Accessibility and connect your remote.
+2. Turn on **Transcriptions → Dictate in English** and confirm for that model. Glide pauses your saved Siri shortcut and mutes the virtual input.
+3. Bring the destination app to the front, hold Siri, speak and release. Glide can transcribe even when it can’t detect a text field. Open **Transcriptions** to see a live draft while you speak.
 
-Choose **Off** to restore your Siri shortcut alone, or **Glide Microphone** to use another dictation app again. Changing modes clears permission to reload Bluetooth settings for that remote.
+In **Transcriptions**, click the sliders beside **TinyASR** to change capitalization, punctuation or spacing after paste. Add up to 32 names and phrases in **Keywords**, separated by commas or new lines. TinyASR uses these as local recognition hints. It can ignore common or very short words. Settings take effect on the next hold and leave existing history unchanged.
 
-Glide processes up to one minute of audio in memory on your Mac. It saves neither audio nor transcripts. The same system-wide Bluetooth diagnostics and interruption risks described below apply. Password fields and editors without reliable macOS Accessibility information are skipped. Switching apps cancels the result. Wait for each hold to finish before starting another.
+On release, Glide replaces this Mac’s clipboard with the single-line transcript and sends Command-V to the original foreground app at its current focus. Glide never reads the clipboard or presses Return. Secure input or switching apps cancels automatic paste.
+
+**Transcriptions** lists completed sessions newest first. Glide saves recognized text in `~/Library/Application Support/Glide/Transcriptions` even if nothing accepts the paste. Click an entry’s copy button to copy its text. To remove one entry, Control-click it, choose **Delete…** and confirm. Glide cannot recover earlier sessions that were never saved.
+
+If a short phrase produces no text, Glide tries once more with silence around the same samples in memory. Glide processes up to one minute of audio locally in memory and saves no audio. The Bluetooth risks described below apply. Wait for each hold to finish before starting another.
+
+Turn off **Dictate in English** to restore your Siri shortcut, or turn on **Microphone → Unmute while holding Siri** to send audio to another app.
 
 ### Tap to toggle
 
-In this branch, choose **Glide Microphone** or **Dictate in English** on the Microphone tab, then enable **Tap to toggle (up to 55s)**. This experimental option is available for the A2540, A2854 and A3592. It starts off, pauses your usual Siri shortcut and resets when you change the audio destination.
+Enable **Tap to toggle (up to 55s)** on the active tab, **Microphone** for virtual input or **Transcriptions** for dictation. This experimental option is available for the A2540, A2854 and A3592. It starts off, pauses your usual Siri shortcut and resets when you change the audio destination.
 
-- **Tap Siri** to start. A circled mic appears in the menu bar. Tap again to stop, or use **Stop Dictation** or **Mute Microphone** in that menu. TinyASR inserts completed phrases during pauses and finishes the last phrase at stop. Leaving the field cancels pending speech. Text already inserted stays in place.
+- **Tap Siri** to start. A circled mic appears in the menu bar. Tap again to stop, or use **Stop Dictation** or **Mute Microphone** in that menu. Glide pastes each settled phrase during pauses and finishes the last phrase at stop. Draft text stays in Glide. Switching apps stops hands-free dictation and cancels pending pastes. Recognized text stays in history.
 - **Hold Siri** for push-to-talk. A hold uses the selected output until release. Some remotes can report a hold as a tap. Check the mic icon after release.
 
 The remote must keep sending audio. [Two macOS tests on A2854](https://github.com/azais-corentin/siri-remote/issues/2) measured about a minute per press. A2540 and A3592 need hardware confirmation. Glide ends each tap session after 55 seconds at most, never restarts capture automatically, and never switches to the Mac microphone. The first-generation remotes and the test meter remain hold-only.
@@ -95,11 +101,13 @@ Hold Siri to speak through **Glide Microphone** and release to mute. Your assign
 Glide now tries Opus audio on the A1962, A2540 and A2854. Microphone support on these three models still needs hardware testing in Glide.
 
 1. Start on first launch or open **Microphone** later. If prompted, download Apple’s [Additional Tools for Xcode](https://developer.apple.com/download/all/?q=Additional%20Tools%20for%20Xcode) and keep the disk image mounted through setup. Glide needs PacketLogger from this image.
-2. Click **Quit & Install…**. Approve the audio helper and virtual microphone with a Mac administrator account. Reopen Glide from Applications.
+2. Click **Quit & Install…**. Approve the audio helper and virtual microphone with a Mac administrator account. Reopen Glide from Applications so it can check that the running helper accepts this build.
 3. If the input is missing, Glide offers **Restart Audio**. It briefly interrupts calls, recordings and playback. Choose **Later** to wait for your next normal Mac restart.
-4. Connect a supported remote. Select **Glide Microphone** in the receiving app and enable **Microphone → Unmute while holding Siri**.
+4. For virtual input, connect a supported remote, select **Glide Microphone** in the receiving app and enable **Microphone → Unmute while holding Siri**. For [local dictation](#local-dictation-preview), use **Transcriptions** instead.
 
-If **Microphone → Test…** reports **No PacketLogger output**, choose **Stop Test**. Try **Test with Reload…** when a Bluetooth interruption is safe. It authorizes one hold. Choose **Test Again…** to confirm another reload. For back-to-back holds, choose **Stop Test** and enable **Reload Bluetooth settings on hold** if only the reload test worked. Turning off unmute clears that model’s reload permission.
+In this preview, Glide warns before enabling audio for a new model. Guarded Bluetooth reload is on by default for all five models and can interrupt connected devices. Previously enabled models keep their setting. Switching between virtual input and dictation preserves it. If you switch reload off, it stays off even after you disable and re-enable audio.
+
+**Microphone → Test…** never reloads Bluetooth settings. If it reports **No PacketLogger output**, choose **Stop Test**. Try **Test with Reload…** when a Bluetooth interruption is safe. It authorizes one hold. Choose **Test Again…** to confirm another reload.
 
 To remove the helper, private PacketLogger copy and virtual driver, choose **Microphone → Uninstall…**. See [setup, privacy and removal](Microphone/README.md).
 
@@ -231,7 +239,7 @@ Glide has no account, network client or analytics. **Find Remote** filters Bluet
 
 Glide requests the standard product ID and battery level so macOS can handle pairing. It does not save Bluetooth identifiers or read system logs. It saves mappings as plain text in `~/Library/Application Support/Glide/settings.json`. Avoid storing credentials there. If the file cannot be read, Glide disables saving to preserve it.
 
-[Remote microphone setup](Microphone/README.md) installs a local privileged helper and virtual audio driver. Glide does not save recordings. Apps listening to Glide Microphone can hear you during a hold.
+[Remote microphone setup](Microphone/README.md) installs a local privileged helper and virtual audio driver. Glide saves no recordings. The [TinyASR preview](#local-dictation-preview) saves completed dictation text locally. Apps listening to Glide Microphone can hear you while it is unmuted.
 
 Glide runs outside the App Sandbox. Mapped commands execute as your user through `/bin/zsh -c` from your home folder. Commands, URLs, apps and Shortcuts can access files or the network. Review any shared mappings before using them.
 

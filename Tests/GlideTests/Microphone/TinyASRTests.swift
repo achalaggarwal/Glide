@@ -61,6 +61,32 @@ final class TinyASRTests: XCTestCase {
         XCTAssertEqual(try stream.finish(), "")
     }
 
+    func testShortSpeechAgainstReleaseBoundaryAndSilence() throws {
+        let model = TinyASR(directory: assets.appendingPathComponent("models"))
+        let file = try AVAudioFile(forReading: assets.appendingPathComponent("short.wav"),
+                                   commonFormat: .pcmFormatInt16, interleaved: false)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat,
+                                                    frameCapacity: AVAudioFrameCount(file.length)))
+        try file.read(into: buffer)
+        let samples = Array(UnsafeBufferPointer(start: try XCTUnwrap(buffer.int16ChannelData)[0],
+                                                count: Int(buffer.frameLength)))
+        let first = try XCTUnwrap(samples.firstIndex { abs(Int($0)) > 400 })
+        let last = try XCTUnwrap(samples.lastIndex { abs(Int($0)) > 400 })
+        let clip = Array(samples[max(0, first - 400)...last])
+        for input in [clip, Array(repeating: Int16(0), count: 1_600) + clip] {
+            let stream = try model.makeStream()
+            let live = try stream.push(input) + stream.finish()
+            for result in [live, try model.transcribe(input)] {
+                let text = result.lowercased()
+                XCTAssertEqual(text.components(separatedBy: "test").count, 2, result)
+                XCTAssertTrue(text.contains("2") || text.contains("two"), result)
+            }
+        }
+        let silence = try model.makeStream()
+        XCTAssertEqual(try silence.push(Array(repeating: 0, count: 12_800)), "")
+        XCTAssertEqual(try silence.finish(), "")
+    }
+
     private func speechFrames() throws -> [[Int16]] {
         let file = try AVAudioFile(forReading: assets.appendingPathComponent("test.wav"),
                                    commonFormat: .pcmFormatInt16, interleaved: false)

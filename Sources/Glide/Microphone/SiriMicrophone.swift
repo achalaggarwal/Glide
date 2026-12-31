@@ -15,34 +15,7 @@ enum MicrophoneDestination { case meter, virtualInput, dictation }
 enum MicrophoneEvent: Equatable {
     case requested, pending(String), live, level(Double), released, failed(String)
     case dictationFrame([Int16], level: Double)
-    case cleanup(Bool)
-}
-
-/// Once begin is sent, either mode can have enabled diagnostics, even if
-/// prepared never arrives. Only an affirmative end reply proves cleanup.
-final class CleanupReceipt {
-    private let lock = NSLock()
-    private var completion: ((Bool) -> Void)?
-
-    private init(completion: @escaping (Bool) -> Void) {
-        self.completion = completion
-    }
-
-    static func request(beginSent: Bool, timeout: DispatchTimeInterval = .seconds(3),
-                        sendEnd: (CleanupReceipt) -> Void, completion: @escaping (Bool) -> Void) {
-        guard beginSent else { completion(true); return }
-        let receipt = CleanupReceipt(completion: completion)
-        DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { receipt.finish(nil) }
-        sendEnd(receipt)
-    }
-
-    func finish(_ result: Bool?) {
-        let action = lock.withLock {
-            defer { completion = nil }
-            return completion
-        }
-        action?(result == true)
-    }
+    case cleanup(Bool?)
 }
 
 /// Called on the main run loop. A new hold owns its own decoder, transport,
@@ -72,11 +45,13 @@ final class SiriMicrophone: ObservableObject {
     @Published private var pendingCleanup: UUID?
     private var deferredInput: RemoteIdentity?
     var cleanupPending: Bool { pendingCleanup != nil }
-    @Published private(set) var cleanupFailed = false
+    @Published private(set) var cleanupFailure: String?
+    var cleanupFailed: Bool { cleanupFailure != nil }
     @Published private var selected: RemoteIdentity?
-    @Published private var reloadModels = Set<RemoteModel>()
+    private enum ReloadChoice: String { case confirmed, off }
+    @Published private var reloadChoices: [RemoteModel: ReloadChoice] = [:]
     private var selectedModel: RemoteModel? { selected.flatMap { RemoteModel(rawValue: $0.product) } }
-    var reloadOnHold: Bool { selectedModel.map(reloadModels.contains) ?? false }
+    var reloadOnHold: Bool { selectedModel.flatMap { reloadChoices[$0] } == .confirmed }
     // Keep the existing A3592 key. Never import consent from a mapping,
     // the old A1513 experiment, another model or a one-off meter test.
     private static func reloadKey(_ model: RemoteModel) -> String {
@@ -112,22 +87,53 @@ final class SiriMicrophone: ObservableObject {
         reloadTest = .armed
     }
 
+    // Older builds removed the key for Off. Never infer reload consent
+    // from an existing audio opt-in, even after switching audio off and on.
+    func restoreReloadChoices(for enabled: [RemoteModel]) {
+        for model in RemoteModel.allCases {
+            if !enabled.contains(model) { clearReloadOnHold(for: model) }
+            else if reloadChoices[model] == nil { saveReloadChoice(.off, for: model) }
+        }
+    }
+
+    func willReloadOnEnable(for model: RemoteModel) -> Bool {
+        selectedModel == model && reloadChoices[model] != .off && !cleanupFailed
+    }
+
+    // Only the explicit audio confirmation adopts the new default. Loading
+    // settings or running a meter test must never opt a remote in.
+    func confirmAudio(for model: RemoteModel) {
+        guard willReloadOnEnable(for: model) else { return }
+        setReloadOnHold(true)
+    }
+
     func setReloadOnHold(_ enabled: Bool) {
         guard let model = selectedModel else { return }
-        guard enabled else { clearReloadOnHold(for: model); return }
-        guard current == nil, !cleanupFailed, !cleanupPending else { return }
-        preferences?.set("confirmed", forKey: Self.reloadKey(model))
-        reloadModels.insert(model)
+        guard !enabled || (current == nil && !cleanupFailed && !cleanupPending) else { return }
+        saveReloadChoice(enabled ? .confirmed : .off, for: model)
     }
 
     func clearReloadOnHold(for model: RemoteModel) {
-        if deferredInput?.product == model.rawValue { deferredInput = nil }
-        guard reloadModels.contains(model) else { return }
-        preferences?.removeObject(forKey: Self.reloadKey(model))
-        reloadModels.remove(model)
+        if reloadChoices[model] == .confirmed { saveReloadChoice(nil, for: model) }
     }
 
-    private static let log = Logger(subsystem: "local.glide.remote", category: "Microphone")
+    private func saveReloadChoice(_ choice: ReloadChoice?, for model: RemoteModel) {
+        if choice != .confirmed && deferredInput?.product == model.rawValue { deferredInput = nil }
+        reloadChoices[model] = choice
+        preferences?.set(choice?.rawValue, forKey: Self.reloadKey(model))
+    }
+
+    static let log = Logger(subsystem: "local.glide.remote", category: "Microphone")
+    @Published private(set) var dictationSettings = DictationSettings()
+    func updateDictationSettings(_ settings: DictationSettings) {
+        guard let normalized = settings.normalized else { return }
+        if let preferences { normalized.save(to: preferences) }
+        dictationSettings = normalized
+    }
+
+    var previewEnabled = false
+    @Published private(set) var liveTranscript = ""
+    var onTranscription: (String) -> Void = { _ in }
     var onStreamLost: () -> Void = {}
     var onRelease: () -> Void = {}
     var onCleanupFailure: () -> Void = {}
@@ -145,18 +151,23 @@ final class SiriMicrophone: ObservableObject {
          uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          makeHold: @escaping (RemoteIdentity) -> MicrophoneHold) {
         self.preferences = preferences
+        if let preferences { dictationSettings = DictationSettings.load(from: preferences) }
         self.recognizer = recognizer
         self.uptime = uptime
         self.makeHold = makeHold
-        reloadModels = Set(RemoteModel.allCases.filter {
-            preferences?.string(forKey: Self.reloadKey($0)) == "confirmed"
-        })
+        for model in RemoteModel.allCases {
+            guard let stored = preferences?.object(forKey: Self.reloadKey(model)) else { continue }
+            reloadChoices[model] = (stored as? String) == ReloadChoice.confirmed.rawValue ? .confirmed : .off
+        }
     }
 
     func edge(down: Bool, destination: MicrophoneDestination?, product: Int?, tapThreshold: TimeInterval? = nil) {
         // HID only sends transitions. An up, even with no active capture,
         // must cancel a down that arrived during the previous cleanup.
         deferredInput = nil
+        if destination != nil || current != nil {
+            Self.log.info("Siri \(down ? "down" : "up", privacy: .public)")
+        }
         if handsFree {
             if down { stopHandsFree() }
             return
@@ -179,15 +190,16 @@ final class SiriMicrophone: ObservableObject {
         if destination == .meter && reloadTest == .spent { return }
         let reload = destination == .meter ? reloadArmed : reloadOnHold
         reloadTest = destination == .meter && reload ? .spent : .off
-        guard !cleanupFailed else { status = .failed("Check Bluetooth diagnostic settings"); return }
+        if let cleanupFailure { status = .failed(cleanupFailure); return }
         if cleanupPending {
             if destination == .virtualInput && reload && tapThreshold == nil { deferredInput = selected }
             return
         }
         if destination == .dictation {
             guard recognizer.available() else { status = .failed("TinyASR unavailable"); return }
-            guard let target = recognizer.capture() else { status = .failed("Focus an editable text field"); return }
-            dictation = DictationPress(target: target)
+            let press = DictationPress(target: recognizer.capture(), settings: dictationSettings)
+            dictation = press
+            if previewEnabled { startStream(press) }
         }
         let clickpad = model.hasClickpad
         if clickpad, destination != .meter, let tapThreshold, tapThreshold > 0 {
@@ -225,7 +237,7 @@ final class SiriMicrophone: ObservableObject {
             if case .cleanup(let ok) = event {
                 guard self.pendingCleanup == press else { return }
                 self.pendingCleanup = nil
-                if ok {
+                if ok == true {
                     self.deliverIfReady()
                     if let device = self.deferredInput, self.selected == device, self.reloadOnHold {
                         self.edge(down: true, destination: .virtualInput, product: device.product)
@@ -233,13 +245,15 @@ final class SiriMicrophone: ObservableObject {
                     return
                 }
                 guard !self.cleanupFailed else { return }
-                self.cleanupFailed = true
+                let reason = ok == nil ? "Helper didn’t confirm cleanup" : "Check Bluetooth diagnostic settings"
+                self.cleanupFailure = reason
+                Self.log.error("Microphone paused: \(reason, privacy: .public)")
                 self.reloadTest = .off
-                self.clearReloadOnHold(for: model)
+                self.saveReloadChoice(.off, for: model)
                 let release = !clickpad && self.selected == selected
                     && self.currentDestination == .virtualInput && self.requested
                 self.stop()
-                self.status = .failed("Check Bluetooth diagnostic settings")
+                self.status = .failed(reason)
                 if release { self.onStreamLost() }
                 self.onCleanupFailure()
                 return
@@ -260,7 +274,7 @@ final class SiriMicrophone: ObservableObject {
                         self.status = .failed("One-minute hold limit reached")
                         return
                     }
-                    if self.handsFree && press.samples.count >= 1_600 {
+                    if press.stream != nil && press.samples.count >= 1_600 {
                         self.submit(press, final: false)
                         guard self.current === hold else { return }
                     }
@@ -290,12 +304,12 @@ final class SiriMicrophone: ObservableObject {
     private func continueAfterTap() {
         tapDeadline = nil
         if let press = dictation {
-            guard press.target.isCurrent, let stream = recognizer.makeStream?() else {
+            if press.stream == nil { startStream(press) }
+            guard press.stream != nil else {
                 stop()
                 status = .failed("Can’t start continuous dictation")
                 return
             }
-            press.stream = stream
         }
         handsFree = true
         let timer = DispatchSource.makeTimerSource(queue: .main)
@@ -307,9 +321,8 @@ final class SiriMicrophone: ObservableObject {
 
     func checkHandsFree() {
         guard handsFree, let sessionDeadline else { return }
-        if let press = dictation, !press.target.isCurrent {
-            stop()
-            status = .failed("Text field changed")
+        if let target = dictation?.target, !target.isCurrent {
+            cancelDictation()
         } else if uptime() >= sessionDeadline { stopHandsFree() }
     }
 
@@ -317,8 +330,17 @@ final class SiriMicrophone: ObservableObject {
         if handsFree { finishPress() }
     }
 
-    /// Stream only settled phrases. Anything returned after Stop waits for
-    /// cleanup alongside the final words. Never type a speculative partial.
+    private func startStream(_ press: DictationPress) {
+        press.stream = recognizer.makeStream?(press.settings.keywords)
+        press.stream?.preview = { [weak self, weak press] draft in
+            guard let self, let press, self.dictation === press else { return }
+            press.draft = draft
+            self.liveTranscript = press.preview
+        }
+    }
+
+    // Holds preview words in Glide and paste once on release. A latched
+    // session can also paste settled phrases while capture is still live.
     private func submit(_ press: DictationPress, final: Bool) {
         guard let stream = press.stream else { return }
         let samples = press.samples
@@ -330,20 +352,12 @@ final class SiriMicrophone: ObservableObject {
                 self.stop()
                 self.status = .failed("Transcription failed")
             case .success(let text):
-                if self.handsFree {
-                    if !text.isEmpty && !press.insert(text) {
-                        self.stop()
-                        self.status = .failed("Couldn’t insert text")
-                    }
-                } else {
-                    if !text.isEmpty {
-                        if !press.pendingText.isEmpty { press.pendingText += " " }
-                        press.pendingText += text
-                    }
-                    if final {
-                        press.result = .success(press.pendingText)
-                        self.deliverIfReady()
-                    }
+                press.commit(text)
+                self.liveTranscript = press.preview
+                if self.handsFree && !text.isEmpty { _ = press.deliver() }
+                if final {
+                    press.result = .success(press.text)
+                    self.deliverIfReady()
                 }
             }
         }
@@ -360,36 +374,44 @@ final class SiriMicrophone: ObservableObject {
         if emptyMeter { status = .failed(reason) }
         guard let press else { return }
         guard press.received > 0 else { status = .failed(reason); return }
-        guard press.target.isCurrent else { status = .failed("Text field changed"); return }
         dictation = press
+        liveTranscript = press.preview
         status = .transcribing
         if press.stream != nil {
             submit(press, final: true)
             return
         }
-        recognizer.transcribe(press.samples) { [weak self, weak press] result in
+        recognizer.transcribe(press.samples, press.settings.keywords) { [weak self, weak press] result in
             guard let self, let press, self.dictation === press else { return }
+            if case .success(let text) = result { press.commit(text) }
             press.result = result
             self.deliverIfReady()
         }
         press.samples = []
     }
 
-    // Recognition and helper cleanup run concurrently. Both must succeed
-    // for this exact press before we touch the original field.
+    // The original app is optional. Final Paste still requires a positive
+    // cleanup receipt for this exact press and a matching activation.
     private func deliverIfReady() {
         guard !cleanupPending, !cleanupFailed, let press = dictation, let result = press.result else { return }
         dictation = nil
+        liveTranscript = ""
         switch result {
         case .failure: status = .failed("Transcription failed")
-        case .success(let text):
-            if text.isEmpty { status = press.didInsert ? .idle : .failed("No speech detected") }
-            else { status = press.insert(text) ? .idle : .failed("Couldn’t insert text") }
+        case .success:
+            guard !press.text.isEmpty else { status = .failed("No speech detected"); return }
+            onTranscription(press.text)
+            let sent = press.deliver()
+            Self.log.info("Transcription complete, paste sent: \(sent, privacy: .public)")
+            status = sent ? .idle : .failed("Paste unavailable")
         }
     }
 
     func cancelDictation() {
-        if dictation != nil { stop() }
+        // Activation is sticky. Returning to the original app must not
+        // resurrect a pending Paste, even if recognition finishes later.
+        dictation?.target = nil
+        if dictation != nil && handsFree { stopHandsFree() }
     }
 
     func stop() {
@@ -399,6 +421,7 @@ final class SiriMicrophone: ObservableObject {
         tapDeadline = nil
         if handsFree { handsFree = false }
         dictation = nil
+        if !liveTranscript.isEmpty { liveTranscript = "" }
         deferredInput = nil
         let hold = current
         current = nil
@@ -409,6 +432,8 @@ final class SiriMicrophone: ObservableObject {
         if currentDestination == .virtualInput || currentDestination == .dictation {
             if currentDestination == .virtualInput {
                 Self.log.info("Virtual microphone muted after \(self.testFrames, privacy: .public) decoded frames")
+            } else {
+                Self.log.info("Dictation stopped after \(self.testFrames, privacy: .public) decoded frames")
             }
             levels = []
             testFrames = 0
@@ -489,9 +514,9 @@ final class RemoteVoiceStream {
 
 /// Keep device discovery, HAL setup, HID and decoding off the
 /// button/trackpad run loop. Serialize teardown before any subsequent start.
-private final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
+final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
     private static let queue = DispatchQueue(label: "Glide.Speech", qos: .userInitiated)
-    private let connection = NSXPCConnection(machServiceName: MicrophoneIPC.service, options: .privileged)
+    private let connection: NSXPCConnection
     private let lock = NSLock()
     private var cancelled = false
     private var active: Bool { lock.withLock { !cancelled } }
@@ -511,7 +536,9 @@ private final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents 
     private let began = ProcessInfo.processInfo.systemUptime
     private var client: MicrophoneRequest? { connection.remoteObjectProxy as? MicrophoneRequest }
 
-    init(remote: RemoteIdentity) {
+    init(remote: RemoteIdentity,
+         connection: NSXPCConnection = NSXPCConnection(machServiceName: MicrophoneIPC.service, options: .privileged)) {
+        self.connection = connection
         self.remote = remote
         super.init()
     }
@@ -526,53 +553,67 @@ private final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents 
             self?.connection.invalidate()
             self?.failed("Microphone helper interrupted")
         }
-        connection.invalidationHandler = { [weak self] in self?.failed("Reinstall the audio helper") }
-        connection.resume()
-        Self.queue.async { [self] in
-            guard self.active else { return }
-            guard let model = RemoteModel(rawValue: remote.product) else {
-                self.finish(.failed("Unsupported microphone")); return
+        connection.invalidationHandler = { [weak self] in
+            Self.queue.async { [weak self] in
+                guard let self else { return }
+                self.finish(.failed(self.beginSent ? "Microphone helper interrupted" : MicrophoneAccess.unavailable))
             }
-            if model.hasClickpad {
-                guard let id = remote.identifier, let endpoint = ClickpadMicrophone.find(product: remote.product),
-                      endpoint.identifier == id else {
-                    self.finish(.failed("No matching \(model.modelNumber) microphone")); return
-                }
-                self.clickpadAudio = endpoint.device
-            } else if model == .a1513 {
-                // Only the A1513 requires a 0x98 start/stop command. The
-                // A1962 sends its voice reports during the physical hold.
-                guard let device = Self.voiceDevice() else {
-                    self.finish(.failed("No A1513 control interface")); return
-                }
-                let result = IOHIDDeviceOpen(device, 0)
-                guard result == kIOReturnSuccess else {
-                    self.finish(.failed(String(format: "Mic access error %08x", result))); return
-                }
-                self.device = device
-            }
-            guard self.active, let audio = RemoteVoiceStream(destination, remote: model) else {
-                self.finish(.failed(destination == .virtualInput ? "Glide Microphone unavailable" : "Decoder unavailable"))
-                return
-            }
-            self.lock.withLock { self.audio = audio }
-            guard self.active else { return }
-            self.isMeter = destination == .meter
-            guard let client = self.client else { self.finish(.failed("Audio helper unavailable")); return }
-            guard self.active else { return }
-            self.beginSent = true
-            client.begin(meter: self.isMeter, product: model.rawValue, reloadBluetooth: reloadBluetooth)
-            self.lastFrame = ProcessInfo.processInfo.systemUptime
-            // Renewal requires a responsive main loop receiving HID release
-            // events. An app crash or hang also expires the helper's lease.
-            let timer = DispatchSource.makeTimerSource(queue: .main)
-            timer.schedule(deadline: .now() + 0.4, repeating: 0.4)
-            timer.setEventHandler { [weak self] in
-                Self.queue.async { [weak self] in self?.tick() }
-            }
-            self.heartbeat = timer
-            timer.resume()
         }
+        connection.resume()
+        // Creating a proxy does not contact launchd or authenticate the app.
+        // Do both on this connection before opening HAL or requesting capture.
+        MicrophoneAccess.check(connection) { [weak self] allowed in
+            Self.queue.async { [weak self] in
+                guard let self, self.active else { return }
+                guard allowed else { self.finish(.failed(MicrophoneAccess.unavailable)); return }
+                self.begin(destination, reloadBluetooth: reloadBluetooth)
+            }
+        }
+    }
+
+    private func begin(_ destination: MicrophoneDestination, reloadBluetooth: Bool) {
+        guard let model = RemoteModel(rawValue: remote.product) else {
+            self.finish(.failed("Unsupported microphone")); return
+        }
+        if model.hasClickpad {
+            guard let id = remote.identifier, let endpoint = ClickpadMicrophone.find(product: remote.product),
+                  endpoint.identifier == id else {
+                self.finish(.failed("No matching \(model.modelNumber) microphone")); return
+            }
+            self.clickpadAudio = endpoint.device
+        } else if model == .a1513 {
+            // Only the A1513 requires a 0x98 start/stop command. The
+            // A1962 sends its voice reports during the physical hold.
+            guard let device = Self.voiceDevice() else {
+                self.finish(.failed("No A1513 control interface")); return
+            }
+            let result = IOHIDDeviceOpen(device, 0)
+            guard result == kIOReturnSuccess else {
+                self.finish(.failed(String(format: "Mic access error %08x", result))); return
+            }
+            self.device = device
+        }
+        guard self.active, let audio = RemoteVoiceStream(destination, remote: model) else {
+            self.finish(.failed(destination == .virtualInput ? "Glide Microphone unavailable" : "Decoder unavailable"))
+            return
+        }
+        self.lock.withLock { self.audio = audio }
+        guard self.active else { return }
+        self.isMeter = destination == .meter
+        guard let client = self.client else { self.finish(.failed("Audio helper unavailable")); return }
+        guard self.active else { return }
+        self.beginSent = true
+        client.begin(meter: self.isMeter, product: model.rawValue, reloadBluetooth: reloadBluetooth)
+        self.lastFrame = ProcessInfo.processInfo.systemUptime
+        // Renewal requires a responsive main loop receiving HID release
+        // events. An app crash or hang also expires the helper's lease.
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 0.4, repeating: 0.4)
+        timer.setEventHandler { [weak self] in
+            Self.queue.async { [weak self] in self?.tick() }
+        }
+        self.heartbeat = timer
+        timer.resume()
     }
 
     private func tick() {
@@ -592,7 +633,7 @@ private final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents 
 
     func prepared() {
         Self.queue.async {
-            guard self.active, !self.started else { return }
+            guard self.active, self.beginSent, !self.started else { return }
             if let microphone = self.clickpadAudio {
                 // Only address the matching microphone, never management,
                 // radio, IR, buttons or the digitizer.
@@ -606,6 +647,7 @@ private final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents 
             // A release can race the synchronous A1513 start report. Remember
             // its success so the queued teardown still sends the stop report.
             self.started = true
+            SiriMicrophone.log.info("Audio helper prepared")
             guard self.active else { return }
             self.updateWaiting(self.inputRequestDeclined ? "Mic input request declined" : "No Bluetooth audio")
             self.lastFrame = ProcessInfo.processInfo.systemUptime
@@ -644,6 +686,7 @@ private final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents 
             }
             guard self.active else { return }
             self.lastFrame = ProcessInfo.processInfo.systemUptime
+            if !self.live { SiriMicrophone.log.info("First decoded frame") }
             if self.live && event == .live { return }
             self.live = true
             DispatchQueue.main.async { [weak self] in self?.report?(event) }
@@ -673,11 +716,17 @@ private final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents 
             // The output buffer is already muted and cannot be reused.
             let connection = self.connection
             let report = self.report
-            CleanupReceipt.request(beginSent: self.beginSent) { receipt in
+            if self.live {
+                let elapsed = Int(((self.lastFrame - self.began) * 1000).rounded())
+                SiriMicrophone.log.info("Last decoded frame at \(elapsed, privacy: .public) ms from press")
+            }
+            let sent = self.beginSent
+            HelperReply.cleanup(beginSent: sent) { receipt in
                 let proxy = connection.remoteObjectProxyWithErrorHandler { _ in receipt.finish(nil) }
                 guard let helper = proxy as? MicrophoneRequest else { receipt.finish(nil); return }
                 helper.end { receipt.finish($0) }
             } completion: { success in
+                if sent && success == true { SiriMicrophone.log.info("Helper confirmed cleanup") }
                 DispatchQueue.main.async { report?(.cleanup(success)) }
                 connection.invalidate()
             }

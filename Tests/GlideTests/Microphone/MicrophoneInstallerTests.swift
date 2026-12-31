@@ -3,6 +3,14 @@ import XCTest
 @testable import Glide
 
 final class MicrophoneInstallerTests: XCTestCase {
+    func testDiagnosticsRequireAReplyFromTheRunningHelper() {
+        XCTAssertTrue(GlideApp.helperResponds { reply in reply(true) })
+        XCTAssertFalse(GlideApp.helperResponds { reply in reply(false) })
+        var lateReply: ((Bool) -> Void)?
+        XCTAssertFalse(GlideApp.helperResponds(timeout: .milliseconds(10)) { lateReply = $0 })
+        lateReply?(true)
+    }
+
     func testSetupRoutesFreshInstallUpgradeRepairAndDelayedDeviceDiscovery() {
         func step(tools: Bool = true, helper: Bool = false, driver: Bool = false,
                   input: Bool = false, bundled: Bool = true) -> MicrophoneSetupStep {

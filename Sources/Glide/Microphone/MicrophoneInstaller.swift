@@ -35,14 +35,19 @@ struct MicrophoneInstaller {
         return Self(source: source, digest: digest, action: action)
     }
 
-    static var clientHash: String? {
+    // Installer can replace the bundle while this process is still running.
+    // Validate the running slice before using its CDHash for setup or repair.
+    static let clientHash: String? = {
+        var running: SecCode?
         var code: SecStaticCode?
         var details: CFDictionary?
-        guard SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, [], &code) == errSecSuccess, let code,
+        guard SecCodeCopySelf([], &running) == errSecSuccess, let running,
+              SecCodeCheckValidity(running, .noNetworkAccess, nil) == errSecSuccess,
+              SecCodeCopyStaticCode(running, [], &code) == errSecSuccess, let code,
               SecCodeCopySigningInformation(code, [], &details) == errSecSuccess,
               let hash = (details as? [String: Any])?[kSecCodeInfoUnique as String] as? Data else { return nil }
         return hash.map { String(format: "%02x", $0) }.joined()
-    }
+    }()
 
     static func validatedDigest(_ manifest: Data, clientHash: String) -> String? {
         guard let plist = try? PropertyListSerialization.propertyList(from: manifest, format: nil) as? [String: Any],

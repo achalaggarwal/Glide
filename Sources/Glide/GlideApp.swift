@@ -24,6 +24,18 @@ enum GlideApp {
         return label == title ? title + " (development)" : label
     }
 
+    // Only the command-line diagnostic waits synchronously for XPC.
+    static func helperResponds(timeout: DispatchTimeInterval = .seconds(4),
+                               probe: (@escaping (Bool) -> Void) -> Void = MicrophoneAccess.probe) -> Bool {
+        let done = DispatchSemaphore(value: 0)
+        var accepted = false
+        probe { result in
+            accepted = result
+            done.signal()
+        }
+        return done.wait(timeout: .now() + timeout) == .success && accepted
+    }
+
     static func main() {
         if CommandLine.arguments.contains("--version") {
             print(versionLabel())
@@ -48,8 +60,10 @@ enum GlideApp {
         }
         if CommandLine.arguments.contains("--diagnose") {
             print("Accessibility:", AXIsProcessTrusted() ? "allowed" : "not allowed")
+            print("Input Monitoring:", CGPreflightListenEventAccess() ? "allowed" : "not allowed")
             print("MultitouchSupport:", TouchReader().available ? "loaded" : "unavailable")
-            let setup = MicrophoneSetup()
+            var setup = MicrophoneSetup()
+            if setup.canTest { setup.helperUnavailable = !helperResponds() }
             print("Audio helper:", setup.diagnostic)
             print("Microphone installer:", setup.installer == nil ? "unavailable" : "present")
             print("Microphone uninstaller:", setup.uninstaller == nil ? "unavailable" : "present")

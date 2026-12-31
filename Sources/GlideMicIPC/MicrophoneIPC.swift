@@ -29,6 +29,8 @@ public enum MicrophoneIPC {
 /// Each connection handles a single press or a confirmed setup request.
 /// The client cannot choose commands, processes, paths or packet filters.
 @objc public protocol MicrophoneRequest {
+    /// An authenticated round trip only. Never claim a hold or start diagnostics.
+    func checkAccess(reply: @escaping (Bool) -> Void)
     /// True means the restart was requested. Glide must still verify the input.
     func restartAudio(reply: @escaping (Bool) -> Void)
     /// The helper validates the product and resolves the clickpad microphone

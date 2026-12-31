@@ -33,8 +33,9 @@ final class DictationTests: XCTestCase {
             return true
         })
         let engine = DictationEngine(available: { self.available }, capture: { self.focused ? target : nil }) {
-            self.recognized.append($0)
-            self.complete = $1
+            samples, _, complete in
+            self.recognized.append(samples)
+            self.complete = complete
         }
         let mic = SiriMicrophone(recognizer: engine) { _ in self.hold }
         mic.remoteChanged(device)
@@ -95,6 +96,8 @@ final class DictationTests: XCTestCase {
     func testReleaseInEitherOrderInsertsOnceAfterSuccessfulCleanup() {
         for streamFirst in [false, true] {
             let mic = microphone()
+            var history: [String] = []
+            mic.onTranscription = { history.append($0) }
             start(mic)
             XCTAssertEqual(hold.starts.last, .dictation)
             XCTAssertFalse(hold.reload)
@@ -114,32 +117,66 @@ final class DictationTests: XCTestCase {
             else { hold.emit(.cleanup(true)) }
             complete?(.success("Duplicate"))
             XCTAssertEqual(inserted, ["One result."])
+            XCTAssertEqual(history, ["One result."])
             XCTAssertEqual(mic.status, .idle)
             recognized = []
             inserted = []
         }
     }
 
-    func testUnavailableModelAndMissingFieldNeverStartAudio() {
+    func testUnavailableModelStillBlocksButMissingFieldAllowsHistory() {
         let mic = microphone()
         available = false
         start(mic)
+        XCTAssertTrue(hold.starts.isEmpty)
         available = true
         focused = false
+        var history: [String] = []
+        mic.onTranscription = { history.append($0) }
         start(mic)
-        XCTAssertTrue(hold.starts.isEmpty)
-        XCTAssertTrue(recognized.isEmpty)
+        hold.emit(.released)
+        hold.emit(.cleanup(true))
+        complete?(.success("No editor."))
+        XCTAssertEqual(hold.starts, [.dictation])
+        XCTAssertEqual(history, ["No editor."])
+        XCTAssertTrue(inserted.isEmpty)
+    }
+
+    func testFormattingAndKeywordChangesApplyOnlyOnTheNextPress() {
+        let target = DictationTarget(isCurrent: { true }) {
+            self.inserted.append($0)
+            return true
+        }
+        var contexts: [String] = []
+        let engine = DictationEngine(available: { true }, capture: { target }) { _, keywords, complete in
+            contexts.append(keywords)
+            complete(.success("Hello, Glide..."))
+        }
+        let mic = SiriMicrophone(recognizer: engine) { _ in self.hold }
+        mic.remoteChanged(device)
+        var history: [String] = []
+        mic.onTranscription = { history.append($0) }
+        start(mic)
+        mic.updateDictationSettings(.init(capitalization: .lowercase, punctuation: .noFinalPeriod,
+                                          trailingSpace: true, keywords: "Glide, GLIDE, TinyASR"))
+        hold.emit(.released)
+        hold.emit(.cleanup(true))
+        start(mic)
+        hold.emit(.released)
+        hold.emit(.cleanup(true))
+        XCTAssertEqual(contexts, ["", "Glide\nTinyASR"])
+        XCTAssertEqual(inserted, ["Hello, Glide...", "hello, glide "])
+        XCTAssertEqual(history, ["Hello, Glide...", "hello, glide"])
     }
 
     func testCancellationBeforeReleaseDiscardsSpeech() {
-        for reason in ["stop", "disconnect", "failed", "focus", "overrun"] {
+        for reason in ["stop", "disconnect", "failed", "overrun"] {
             let mic = microphone()
             start(mic)
             switch reason {
             case "stop": mic.stop()
             case "disconnect": mic.remoteChanged(nil)
             case "failed": hold.emit(.failed("Stream lost"))
-            case "focus": focused = false
             default: hold.emit(.dictationFrame(Array(repeating: 0, count: 960_000), level: 0))
             }
             hold.emit(.released)
@@ -153,6 +190,8 @@ final class DictationTests: XCTestCase {
     func testNoInsertOnStaleOrFailedResult() {
         for reason in ["stop", "switch", "disconnect", "cleanup", "field", "silence", "error"] {
             let mic = microphone()
+            var history: [String] = []
+            mic.onTranscription = { history.append($0) }
             start(mic)
             hold.emit(.released)
             switch reason {
@@ -166,6 +205,7 @@ final class DictationTests: XCTestCase {
             if reason == "error" { complete?(.failure(CocoaError(.fileReadCorruptFile))) }
             else { complete?(.success(reason == "silence" ? "" : "Discard this.")) }
             XCTAssertTrue(inserted.isEmpty, reason)
+            XCTAssertEqual(history, ["switch", "field"].contains(reason) ? ["Discard this."] : [], reason)
             focused = true
         }
     }

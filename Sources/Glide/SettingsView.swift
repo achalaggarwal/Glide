@@ -7,7 +7,13 @@ import GlideCore
 enum SectionTab: String, CaseIterable {
     case buttons = "Buttons", pad = "Trackpad"
     case microphone = "Microphone"
+    case transcriptions = "Transcriptions"
     case test = "Test"
+
+    static func visible(includesDictation: Bool) -> [Self] {
+        allCases.filter { includesDictation || $0 != .transcriptions }
+    }
+
     static let initial = SectionTab.buttons
 }
 
@@ -33,6 +39,8 @@ struct SettingsView: View {
     @State private var showClickpad = false
     @Environment(\.colorScheme) private var scheme
     private var color: Color { scheme == .dark ? Color(white: 0.19) : Color(white: 0.995) }
+
+    private var hasTranscriptions: Bool { TinyASR.available || model.dictating }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -63,9 +71,9 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 Picker("Section", selection: $section) {
-                    ForEach(SectionTab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    ForEach(SectionTab.visible(includesDictation: hasTranscriptions), id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                .labelsHidden().pickerStyle(.segmented).controlSize(.large)
+                .labelsHidden().pickerStyle(.segmented).controlSize(hasTranscriptions ? .regular : .large)
                 .padding(.top, 19).padding(.bottom, 14)
                 switch section {
                 case .buttons:
@@ -76,14 +84,20 @@ struct SettingsView: View {
                         mappings(Control.touchSurfaceButtons)
                     }
                 case .pad: trackpad
-                case .microphone:
-                    MicrophonePanel(model: model, microphone: model.microphone, color: color, launch: launch) {
-                        section = .buttons
-                    }
+                case .microphone, .transcriptions:
+                    MicrophonePanel(model: model, microphone: model.microphone, color: color, launch: launch,
+                                    transcriptions: section == .transcriptions,
+                                    showSetup: { section = .microphone }, showControls: { section = .buttons })
+                        .id(section)
                 case .test: TestPanel(model: model, activity: model.activity)
                 }
                 Spacer(minLength: 0)
                 footer
+            }
+            .overlay(alignment: .bottom) {
+                if section != .transcriptions && model.dictating {
+                    LiveTranscriptOverlay(microphone: model.microphone)
+                }
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 24)
@@ -96,6 +110,9 @@ struct SettingsView: View {
             hover = nil
             if selection != .microphone { launch = .controls }
             if (selection == .test) != model.testing { model.testing = selection == .test }
+        }
+        .onChange(of: hasTranscriptions) { _, visible in
+            if !visible && section == .transcriptions { section = .microphone }
         }
         .onChange(of: model.testing) { _, testing in
             if !testing && section == .test { section = .buttons }
@@ -193,7 +210,8 @@ struct SettingsView: View {
     }
 
     private func edit(_ input: Control) {
-        if input == .siri && (model.dictating || model.handsFreeEnabled) { section = .microphone }
+        if input == .siri && model.dictating { section = .transcriptions }
+        else if input == .siri && model.handsFreeEnabled { section = .microphone }
         else { editor = input }
     }
 

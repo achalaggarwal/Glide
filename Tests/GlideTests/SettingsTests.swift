@@ -21,7 +21,8 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(GlideApp.title, "Glide")
         XCTAssertEqual(SectionTab.initial, .buttons)
         XCTAssertEqual(RemoteReader.products, RemoteReport.products)
-        XCTAssertEqual(SectionTab.allCases, [.buttons, .pad, .microphone, .test])
+        XCTAssertEqual(SectionTab.visible(includesDictation: false), [.buttons, .pad, .microphone, .test])
+        XCTAssertEqual(SectionTab.visible(includesDictation: true), [.buttons, .pad, .microphone, .transcriptions, .test])
     }
 
     func testHelpUsesRunningBundleVersionAndBuild() {
@@ -30,6 +31,20 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(GlideApp.versionLabel(info: ["CFBundleShortVersionString": "1.2.3"]), "Glide 1.2.3")
         XCTAssertEqual(GlideApp.versionLabel(info: ["CFBundleVersion": "42"]), "Glide (build 42)")
         XCTAssertEqual(GlideApp.versionLabel(info: nil), "Glide (development)")
+    }
+
+    @MainActor
+    func testCopyWritesOnlyTheSelectedTranscription() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let history = TranscriptionHistory(directory: folder)
+        history.record("First sentence.")
+        history.record("Second sentence.")
+        for entry in history.entries {
+            XCTAssertTrue(TranscriptionList.copy(entry, to: board))
+            XCTAssertEqual(board.string(forType: .string), entry.text)
+        }
+        XCTAssertEqual(history.entries.count, 2)
     }
 
     func testHelpCopiesAnUnquotedPathForTheOpenAction() throws {

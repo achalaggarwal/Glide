@@ -134,6 +134,10 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
         self.client = client
     }
 
+    func checkAccess(reply: @escaping (Bool) -> Void) {
+        reply(client.authorized)
+    }
+
     func restartAudio(reply: @escaping (Bool) -> Void) {
         guard client.claim(.restart) else { reply(false); return }
         // Serialize with capture and its cleanup. Never queue a restart behind

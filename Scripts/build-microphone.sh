@@ -63,23 +63,12 @@ cat > "$plist" <<EOF
 </plist>
 EOF
 plutil -lint "$plist"
-install -m 755 "$source_dir/preinstall" "$scripts/"
+install -m 755 "$source_dir/preinstall" "$source_dir/postinstall" "$scripts/"
+/bin/bash "$source_dir/PostinstallTests.sh"
 
 file_hash() {
     /usr/bin/shasum -a 256 "$1" | awk '{print $1}'
 }
-
-cat > "$scripts/postinstall" <<EOF
-#!/bin/sh -p
-set -eu
-"\${0%/*}/InstallPacketLogger" postinstall "\$2" "\$3"
-# Refresh a prior registration so launchd reads both client hashes.
-if /bin/launchctl print system/$label >/dev/null 2>&1; then
-    /bin/launchctl bootout system/$label
-fi
-exec /bin/launchctl bootstrap system /Library/LaunchDaemons/$label.plist
-EOF
-chmod 755 "$scripts/postinstall"
 
 # Register only the verified helper and daemon definition,
 # including the two slices of the one client this package trusts.
@@ -105,6 +94,7 @@ build_package() {
     cmp "$payload$tools/GlideMicHelper" "$root$tools/GlideMicHelper"
     local checker="$stage/$identifier/Scripts/InstallPacketLogger"
     cmp "$checker" "$scripts/InstallPacketLogger"
+    cmp "$stage/$identifier/Scripts/postinstall" "$source_dir/postinstall"
     for file in "$payload/Applications/Glide.app/Contents/MacOS/Glide" "$payload$tools/GlideMicHelper" \
                 "$payload/$driver/Contents/MacOS/GlideMicrophone" "$checker"; do
         local architectures

@@ -19,6 +19,8 @@ if [[ "${1:-}" == --test ]]; then
         # Generate synthetic speech locally. No live microphone or remote.
         say -v Samantha -o "$tinyasr/test.aiff" 'The quick brown fox jumps over the lazy dog.'
         afconvert -f WAVE -d LEI16@16000 -c 1 "$tinyasr/test.aiff" "$tinyasr/test.wav"
+        say -v Samantha -o "$tinyasr/short.aiff" 'Test two'
+        afconvert -f WAVE -d LEI16@16000 -c 1 "$tinyasr/short.aiff" "$tinyasr/short.wav"
         set -- "${native[@]}" "$@"
     fi
     exec swift test "$@"

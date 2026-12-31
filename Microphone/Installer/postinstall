@@ -1,0 +1,58 @@
+#!/bin/sh -p
+set -eu
+"${0%/*}/InstallPacketLogger" postinstall "$2" "$3"
+
+label=local.glide.remote.Mic
+job="system/$label"
+plist="/Library/LaunchDaemons/$label.plist"
+
+check_registration() {
+    result=0
+    /bin/launchctl print "$job" >/dev/null 2>&1 || result=$?
+    case "$result" in
+        0) registered=yes ;;
+        113) registered=no ;;
+        *) echo "Could not inspect $job (launchctl $result)." >&2; exit "$result" ;;
+    esac
+}
+
+wait_for_registration() {
+    polls=0
+    while :; do
+        check_registration
+        if [ "$registered" = "$1" ]; then return; fi
+        if [ "$polls" -ge 50 ]; then
+            echo "Timed out waiting for $job registration to change." >&2
+            exit 1
+        fi
+        /bin/sleep 0.1
+        polls=$((polls + 1))
+    done
+}
+
+# bootout may return while launchd still owns the old job and client hashes.
+# Never replace a job whose state we cannot verify or override a disabled job.
+retries=0
+check_registration
+if [ "$registered" = yes ]; then
+    /bin/launchctl bootout "$job"
+    wait_for_registration no
+    retries=3
+fi
+
+while :; do
+    if /bin/launchctl bootstrap system "$plist"; then
+        wait_for_registration yes
+        exit 0
+    else
+        error=$?
+    fi
+    # launchctl can report 5 while launchd finishes removal (EALREADY, 37).
+    # Retry only after our own bootout and while the label is still absent.
+    case "$error" in 5|37) ;; *) exit "$error" ;; esac
+    if [ "$retries" -eq 0 ]; then exit "$error"; fi
+    retries=$((retries - 1))
+    /bin/sleep 0.2
+    check_registration
+    if [ "$registered" != no ]; then exit "$error"; fi
+done

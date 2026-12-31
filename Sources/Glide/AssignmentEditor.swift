@@ -50,7 +50,8 @@ struct AssignmentEditor: View {
                         MicrophoneSwitch(label: "Unmute Glide Microphone while held", enabled: enabled,
                                          available: microphoneAvailable)
                             .alert(isPresented: $confirmMicrophone) {
-                                MicrophoneSwitch.confirmation(for: remote, enable: save)
+                                MicrophoneSwitch.confirmation(for: remote,
+                                    reload: model.microphone.willReloadOnEnable(for: remote), enable: save)
                             }
                     } else {
                         let changed = restoreMapping || draft != model.assignment(input, app: app)
@@ -135,6 +136,7 @@ struct AssignmentEditor: View {
                     microphoneDraft = false
                     return
                 }
+                if enabled { model.microphone.confirmAudio(for: remote) }
                 updated.setMicrophoneEnabled(enabled, for: remote)
             }
             if updated != model.config { model.config = updated }

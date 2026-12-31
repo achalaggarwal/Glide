@@ -1,6 +1,7 @@
 import Foundation
 #if GLIDE_TINYASR
 import CTinyASR
+import OSLog
 #endif
 
 /// Use one serial background queue per recognizer. Only the model survives a hold.
@@ -38,6 +39,8 @@ final class TinyASR {
             enum Kind: String, Decodable { case commit, partial, eou }
             let type: Kind
             let words: [Word]?
+            let open: [Word]?
+            let tail: [Word]?
         }
 
         private(set) var text = ""
@@ -55,13 +58,29 @@ final class TinyASR {
 
         // Only a commit is irrevocable. A pause can be followed by more
         // speech and each partial supersedes the entire previous partial.
-        static func committed(_ data: Data) throws -> String {
+        static func committed(_ data: Data, preview: (String) -> Void = { _ in }) throws -> String {
             let events = try JSONDecoder().decode([Event].self, from: data)
             var delta = Transcript()
-            for event in events where event.type == .commit {
-                guard let words = event.words else { throw Failure.recognition }
-                delta.append(words)
+            var drafts: [String] = []
+            for event in events {
+                switch event.type {
+                case .commit:
+                    guard let words = event.words else { throw Failure.recognition }
+                    delta.append(words)
+                    drafts.append("")
+                case .partial:
+                    guard let open = event.open, let tail = event.tail else { throw Failure.recognition }
+                    // The native decoder already excludes committed words from
+                    // both arrays. Preserve joins across their boundary.
+                    var draft = Transcript()
+                    draft.append(open)
+                    draft.append(tail)
+                    drafts.append(draft.text.trimmingCharacters(in: .whitespacesAndNewlines))
+                case .eou: break
+                }
             }
+            // Publish only after validating the entire native batch.
+            drafts.forEach(preview)
             return delta.text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
@@ -81,29 +100,61 @@ final class TinyASR {
         guard let loaded = tinyasr_load_file(asr.path, vad.path, nil, 0) else { throw Failure.modelLoad }
         tinyasr_set_threads(loaded, 4)
         model = loaded
+        SiriMicrophone.log.info("TinyASR model loaded")
         return loaded
     }
     #endif
 
-    func makeStream() throws -> Stream {
-        try Stream(owner: self)
+    // TinyASR pairs adjacent words in its highest-priority source, even across
+    // newlines. A standalone punctuation token keeps separate names apart.
+    static func keywordContext(_ keywords: String) -> String {
+        DictationSettings(keywords: keywords).keywordEntries.joined(separator: " / ")
+    }
+
+    func makeStream(keywords: String = "") throws -> Stream {
+        try Stream(owner: self, context: Self.keywordContext(keywords))
+    }
+
+    private static let shortLimit = 2 * 16_000
+
+    /// The native decoder can return no words for a short utterance right
+    /// against a buffer boundary. Retry just that case once, in memory.
+    /// Zero samples provide context without keeping the mic open after release.
+    private func retryShort(_ pcm: [Int16], context: String) throws -> String {
+        guard (3_200...Self.shortLimit).contains(pcm.count),
+              pcm.contains(where: { abs(Int($0)) > 64 }) else { return "" }
+        var padded = [Int16](repeating: 0, count: 3_200)
+        padded.append(contentsOf: pcm.drop(while: { $0 == 0 }))
+        padded.append(contentsOf: repeatElement(0, count: 8_000))
+        let retry = try Stream(owner: self, context: context, allowRetry: false)
+        let words = try [retry.push(padded), retry.finish()].filter { !$0.isEmpty }.joined(separator: " ")
+        #if GLIDE_TINYASR
+        if !words.isEmpty { SiriMicrophone.log.info("Short utterance recovered") }
+        #endif
+        return words
     }
 
     /// One session per hold. Dropping a cancelled stream frees it without flushing speech.
     final class Stream {
         // The native session borrows the model until tinyasr_session_free.
         private let owner: TinyASR
+        private let context: String
         #if GLIDE_TINYASR
         private var session: OpaquePointer?
         #endif
 
-        fileprivate init(owner: TinyASR) throws {
+        private var retryAudio: [Int16]?
+
+        fileprivate init(owner: TinyASR, context: String, allowRetry: Bool = true) throws {
             self.owner = owner
+            self.context = context
+            retryAudio = allowRetry ? [] : nil
             #if GLIDE_TINYASR
             let model = try owner.loadModel()
             guard let session = tinyasr_session_new(model, "en", nil, 0, 0, nil, 0) else {
                 throw Failure.recognition
             }
+            if !context.isEmpty { tinyasr_session_set_context(session, context, nil, nil, 0) }
             self.session = session
             #else
             throw Failure.unavailable
@@ -115,19 +166,26 @@ final class TinyASR {
             if let session { tinyasr_session_free(session) }
         }
 
-        private func committed(_ json: UnsafePointer<CChar>?) throws -> String {
+        private func committed(_ json: UnsafePointer<CChar>?, preview: (String) -> Void = { _ in }) throws -> String {
             guard let json else { throw Failure.recognition }
-            return try Transcript.committed(Data(bytes: json, count: strlen(json)))
+            return try Transcript.committed(Data(bytes: json, count: strlen(json)), preview: preview)
         }
         #endif
 
-        func push(_ pcm: [Int16]) throws -> String {
+        func push(_ pcm: [Int16], preview: (String) -> Void = { _ in }) throws -> String {
             #if GLIDE_TINYASR
             guard let session else { throw Failure.finished }
             guard !pcm.isEmpty else { return "" }
             // Silent frames let the end-of-turn detector finalize a phrase.
             let samples = pcm.map { Float($0) / 32_768 }
-            return try committed(tinyasr_session_push(session, samples, samples.count))
+            let words = try committed(tinyasr_session_push(session, samples, samples.count), preview: preview)
+            // Never repeat a committed phrase, even when finish is empty.
+            if !words.isEmpty || (retryAudio?.count ?? 0) + pcm.count > TinyASR.shortLimit {
+                retryAudio = nil
+            } else {
+                retryAudio?.append(contentsOf: pcm)
+            }
+            return words
             #else
             throw Failure.unavailable
             #endif
@@ -137,8 +195,13 @@ final class TinyASR {
             #if GLIDE_TINYASR
             guard let session else { throw Failure.finished }
             self.session = nil
-            defer { tinyasr_session_free(session) }
-            return try committed(tinyasr_session_finish(session))
+            defer {
+                tinyasr_session_free(session)
+                retryAudio = nil
+            }
+            let words = try committed(tinyasr_session_finish(session))
+            if words.isEmpty, let retryAudio { return try owner.retryShort(retryAudio, context: context) }
+            return words
             #else
             throw Failure.unavailable
             #endif
@@ -146,12 +209,14 @@ final class TinyASR {
     }
 
     /// One hold of 16 kHz mono PCM. File mode runs full-context recognition entirely in memory.
-    func transcribe(_ pcm: [Int16]) throws -> String {
+    func transcribe(_ pcm: [Int16], keywords: String = "") throws -> String {
         #if GLIDE_TINYASR
         let model = try loadModel()
         guard pcm.contains(where: { $0 != 0 }) else { return "" }
         guard let file = tinyasr_file_new(model, "en", 0, nil, 0) else { throw Failure.recognition }
         defer { tinyasr_file_free(file) }
+        let context = Self.keywordContext(keywords)
+        if !context.isEmpty { tinyasr_file_set_context(file, context, nil, nil, 0) }
 
         var transcript = Transcript()
         func drain() throws {
@@ -169,7 +234,8 @@ final class TinyASR {
         }
         tinyasr_file_finish(file)
         try drain()
-        return transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let words = transcript.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return words.isEmpty ? try retryShort(pcm, context: context) : words
         #else
         throw Failure.unavailable
         #endif
