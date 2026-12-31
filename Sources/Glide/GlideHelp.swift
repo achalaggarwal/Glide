@@ -41,25 +41,13 @@ struct GlideHelp: View {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Keyboard shortcuts").font(.title2.bold())
-                        Text("Pick a button in **Buttons** or a direction in **Trackpad → Swipes**. Choose **Keyboard shortcut** for **Press**, **Hold** or **Action**.")
-                        Text("If **Record** misses a shortcut, select the key and its left (**L**) or right (**R**) modifiers manually. Click **Save**.")
+                        Text("Choose **Keyboard shortcut** for a press, hold or swipe. Pick a preset, click **Record** or open **Edit keys** to choose a key and its left (**L**) or right (**R**) modifiers. Click **Save**.")
                     }
                     VStack(spacing: 0) {
-                        shortcut("Mission Control", "⌃ Control", "↑")
-                        Divider()
-                        shortcut("App Exposé", "⌃ Control", "↓")
-                        Divider()
-                        shortcut("Previous desktop", "⌃ Control", "←")
-                        Divider()
-                        shortcut("Next desktop", "⌃ Control", "→")
-                        Divider()
-                        shortcut("Show desktop", "fn", "F11")
-                        Divider()
-                        shortcut("Switch apps", "⌘ Command", "Tab")
-                        Divider()
-                        shortcut("Spotlight", "⌘ Command", "Space")
-                        Divider()
-                        shortcut("Lock screen", "⌃ Control", "⌘ Command", "Q")
+                        ForEach(ShortcutPreset.all) { preset in
+                            if preset.id != ShortcutPreset.all.first?.id { Divider() }
+                            shortcut(preset)
+                        }
                     }
                     .padding(.horizontal, 12)
                     .background(.background, in: RoundedRectangle(cornerRadius: 12))
@@ -98,11 +86,11 @@ struct GlideHelp: View {
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
-    private func shortcut(_ name: String, _ keys: String...) -> some View {
+    private func shortcut(_ preset: ShortcutPreset) -> some View {
         HStack(spacing: 5) {
-            Text(name).fontWeight(.medium)
+            Text(preset.name).fontWeight(.medium)
             Spacer(minLength: 6)
-            ForEach(keys, id: \.self) { key in
+            ForEach(preset.keycaps, id: \.self) { key in
                 Text(key)
                     .font(.callout.weight(.medium))
                     .fixedSize()

@@ -42,7 +42,9 @@ final class GlideModel: ObservableObject {
                 microphone.stop()
             }
             let previous = oldValue.enabledMicrophoneModels
-            if previous != config.enabledMicrophoneModels {
+            // Switching from dictation to raw audio can make the remote
+            // eligible for capture even when Accessibility is unavailable.
+            if routeChanged || previous != config.enabledMicrophoneModels {
                 for model in previous where !config.microphoneEnabled(for: model) {
                     microphone.clearReloadOnHold(for: model)
                 }

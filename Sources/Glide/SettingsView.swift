@@ -86,8 +86,7 @@ struct SettingsView: View {
                 case .pad: trackpad
                 case .microphone, .transcriptions:
                     MicrophonePanel(model: model, microphone: model.microphone, color: color, launch: launch,
-                                    transcriptions: section == .transcriptions,
-                                    showSetup: { section = .microphone }, showControls: { section = .buttons })
+                                    section: $section)
                         .id(section)
                 case .test: TestPanel(model: model, activity: model.activity)
                 }
@@ -205,7 +204,7 @@ struct SettingsView: View {
     }
 
     private func edit(_ input: Control) {
-        if input == .siri && model.dictating { section = .transcriptions }
+        if input == .siri && model.dictating { section = .microphone }
         else { editor = input }
     }
 
@@ -222,7 +221,7 @@ struct SettingsView: View {
                         if !dictating && !app.isEmpty && model.config.customized(input, app: app) {
                             Circle().fill(Color.accentColor).frame(width: 5, height: 5)
                         }
-                        Text(dictating ? "Dictate in English" : value.press.label)
+                        Text(dictating ? "Transcribe" : value.press.label)
                             .foregroundStyle(!dictating && value.press == .none ? .tertiary : .secondary)
                             .lineLimit(1).truncationMode(.middle).layoutPriority(-1)
                         if !dictating && input == .siri && model.config.microphoneEnabled(for: model.remoteModel) {

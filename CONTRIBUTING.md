@@ -32,7 +32,9 @@ The first build fetches [pinned TinyASR source](https://github.com/dkaraush/tiny
 
 Only installing the preview’s microphone package replaces the app and helper in their system locations. The helper pins the client signature. Use a matching bundle identifier and keep a copy of the release download for rollback. To revert, turn off dictation and virtual input, quit the preview, then use the release app’s **Quit & Update…** to restore its matching helper.
 
-For a live check, enable **Transcriptions → Dictate in English**, close Glide’s settings and use a disposable TextEdit document and clipboard contents. Hold Siri and speak with pauses. The floating transcript should update without taking focus, changing the clipboard or pasting. Check that even a short press stops capture on release.
+In the TinyASR build, choose **Microphone → Hold Siri → Transcribe**. Confirm that canceling leaves the tab and mode unchanged. Confirming should open **Transcriptions** and pause the saved shortcut. Open **Transcriptions** manually in **Off** and **Raw Audio** and verify that history and **TinyASR Settings** remain accessible without changing the mode.
+
+For a live check, select **Transcribe**, close Glide’s settings and use a disposable TextEdit document and clipboard contents. Hold Siri and speak with pauses. The floating transcript should update without taking focus, changing the clipboard or pasting. Check that even a short press stops capture on release.
 
 Verify that only release and a positive cleanup reply allow Glide to replace the clipboard with a single line using `.currentHostOnly` and send Command-V once at the original app’s current focus. Glide must never read the clipboard or press Return. Secure input and switching apps should block automatic paste. Confirm the saved shortcut works after turning dictation off.
 
@@ -67,6 +69,8 @@ Check **Previously paired with Apple TV?** with **Skip Reset** and **Buttons Rel
 
 With the remote disconnected, click each illustrated control in both layouts. Check that the editor opens for the intended button, including both halves of the volume rocker, the four clickpad directions and the side Siri button. Cancel each edit to preserve your mappings.
 
+Check that the Siri editor links to **Microphone**. In **Keyboard shortcut**, compare all eight presets with **Glide Help** and verify manual entry and **Record** still work for buttons and swipes.
+
 For hardware changes, verify the generation and model number on both initial connection and reconnect. Check the button highlights and touch grid in **Test**. Then leave **Test** and check a tap, a physical drag and a held modifier. On 1st-generation models, check right-edge scrolling. Switch apps during a press and confirm release clears the original action. Check that pausing Glide releases the device.
 
 On clickpad models (2nd generation or later), check each ring direction and the center in **Test**, then separately check swiping and circular scrolling. Hold the side Siri button and confirm its highlight clears on release. Verify whether volume, mute and playback trigger exactly once. Skip Power if you cannot risk sleeping the Mac. Report the model and product ID from `--diagnose` with any failure. No Bluetooth recordings are needed.
@@ -77,7 +81,9 @@ The [microphone preview](Microphone/README.md) is part of the main Swift package
 
 For offline audio tests, cover A1513 Speex, A1962 Opus and its strict Speex fallback, and the shared clickpad Opus format for A2540, A2854 and A3592. Reject malformed packets and unrelated sources. Check that changing models never transfers microphone or reload consent.
 
-For a manual reload test, use the matching installed app and helper only when a Bluetooth interruption is safe. When testing an A1962, disconnect other first-generation remotes. Check the Bluetooth service PID and start time before testing. Verify **Test…** never reloads, then try **Test with Reload…** and **Test Again…**. Each reload requires confirmation. Choose **Stop Test** and enable **Microphone → Unmute while holding Siri**. Confirm reload is on before testing guarded holds. Hold Siri until the virtual input is live, release and immediately repeat. Stop on any disconnect or cleanup error.
+Simulate no frames for about 1.5 seconds after the helper is ready. With reload enabled, **Raw Audio** and **Transcribe** may retry once per physical hold on A2540, A2854 and A3592. Require PacketLogger detachment and positive cleanup before a fresh attempt. Preserve the original deadline, shortcut and dictation target. Verify that any frame, release, remote change, failed or missing receipt, or disabled reload prevents the retry. An old callback must never restart a later hold. Exclude both meter tests and first-generation models, which can signal release in the audio stream.
+
+For a manual reload test, use the matching installed app and helper only when a Bluetooth interruption is safe. When testing an A1962, disconnect other first-generation remotes. Check the Bluetooth service PID and start time before testing. Verify **Test…** never reloads, then try **Test with Reload…** and **Test Again…**. Each meter reload requires confirmation. Choose **Stop Test**, then **Microphone → Hold Siri → Raw Audio**. Confirm reload is on before testing guarded holds. Hold Siri until the virtual input is live, release and immediately repeat. Stop on any disconnect or cleanup error.
 
 Check the first audio confirmation warns about guarded reload and defaults it on for each supported model. Existing audio users should retain their reload choice. Verify an explicit Off survives disabling and re-enabling audio, and changing between virtual input and dictation leaves the reload setting unchanged.
 

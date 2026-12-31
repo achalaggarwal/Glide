@@ -70,18 +70,16 @@ Glide works with one remote at a time and targets macOS 14 or later. For either 
 The [TinyASR build](CONTRIBUTING.md#tinyasr-preview) includes the English speech model and Silero voice activity detector. Dictation runs offline with no first-run download. The 0.5.4 release and default build omit the model.
 
 1. Install the preview’s matching [audio helper](#microphone-setup), allow Accessibility and connect your remote.
-2. Turn on **Transcriptions → Dictate in English** and confirm for that model. Glide pauses your saved Siri shortcut and mutes the virtual input.
+2. Choose **Microphone → Hold Siri → Transcribe** and confirm for that model. Glide opens **Transcriptions**, pauses your saved Siri shortcut and mutes the virtual input.
 3. Bring the destination app to the front and hold Siri while you speak. A floating transcript updates without taking focus, even with Glide’s settings closed. Release Siri to finish.
 
-In **Transcriptions**, click the sliders beside **TinyASR** to change capitalization, punctuation or spacing after paste. Add up to 32 names and phrases in **Keywords**, separated by commas or new lines. TinyASR uses these as local recognition hints. It can ignore common or very short words. Settings take effect on the next hold and leave existing history unchanged.
+Open **Transcriptions → TinyASR Settings** to change capitalization, punctuation or spacing after paste. Add up to 32 names and phrases in **Keywords**, separated by commas or new lines. TinyASR uses these as local recognition hints. It can ignore common or very short words. Settings take effect on the next hold and leave existing history unchanged.
 
 Glide waits for you to release Siri and for the helper to confirm Bluetooth cleanup. It then replaces this Mac’s clipboard with the final single-line transcript and sends Command-V once at the original app’s current focus. Glide never reads the clipboard or presses Return. Secure input or switching apps cancels automatic paste.
 
-**Transcriptions** lists completed dictations newest first. Glide saves recognized text in `~/Library/Application Support/Glide/Transcriptions` even if it can’t detect a text field or nothing accepts the paste. Click an entry’s copy button to copy its text. To remove one entry, Control-click it, choose **Delete…** and confirm. Glide cannot recover earlier sessions that were never saved.
+Open **Transcriptions** anytime to see completed dictations newest first. Viewing history leaves the Siri mode unchanged. Glide saves recognized text in `~/Library/Application Support/Glide/Transcriptions` even if it can’t detect a text field or nothing accepts the paste. Click an entry’s copy button to copy its text. To remove one entry, Control-click it, choose **Delete…** and confirm. Glide cannot recover earlier sessions that were never saved.
 
 If a short phrase produces no text, Glide tries once more with silence around the same samples in memory. Glide processes up to one minute of audio locally in memory and saves no audio. The Bluetooth risks described below apply. Wait for each hold to finish before starting another.
-
-Turn off **Dictate in English** to restore your Siri shortcut, or turn on **Microphone → Unmute while holding Siri** to send audio to another app.
 
 ## Microphone setup
 
@@ -94,13 +92,21 @@ Glide now tries Opus audio on the A1962, A2540 and A2854. Microphone support on 
 1. Start on first launch or open **Microphone** later. If prompted, download Apple’s [Additional Tools for Xcode](https://developer.apple.com/download/all/?q=Additional%20Tools%20for%20Xcode) and keep the disk image mounted through setup. Glide needs PacketLogger from this image.
 2. Click **Quit & Install…**. Approve the audio helper and virtual microphone with a Mac administrator account. Reopen Glide from Applications so it can check that the running helper accepts this build.
 3. If the input is missing, Glide offers **Restart Audio**. It briefly interrupts calls, recordings and playback. Choose **Later** to wait for your next normal Mac restart.
-4. For virtual input, connect a supported remote, select **Glide Microphone** in the receiving app and enable **Microphone → Unmute while holding Siri**. For [local dictation](#local-dictation-preview), use **Transcriptions** instead.
+4. Connect a supported remote and choose a mode under **Microphone → Hold Siri**.
+
+| Mode | While you hold Siri |
+| --- | --- |
+| **Off** | Only your saved shortcut runs. |
+| **Raw Audio** | Your shortcut runs and the remote sends audio to **Glide Microphone**. Select that input in the receiving app. |
+| **Transcribe** | [TinyASR](#local-dictation-preview) transcribes locally and pauses your shortcut. Available in the TinyASR build. |
 
 In this preview, Glide warns before enabling audio for a new model. Guarded Bluetooth reload is on by default for all five models and can interrupt connected devices. Previously enabled models keep their setting. Switching between virtual input and dictation preserves it. If you switch reload off, it stays off even after you disable and re-enable audio.
 
+With reload enabled, Glide can [retry capture once](Microphone/README.md#installation-and-controls) on A2540, A2854 and A3592 if no audio frames arrive within about 1.5 seconds after the helper is ready. Keep holding Siri to allow the retry. Releasing Siri cancels it. Meter tests never retry.
+
 **Microphone → Test…** never reloads Bluetooth settings. If it reports **No PacketLogger output**, choose **Stop Test**. Try **Test with Reload…** when a Bluetooth interruption is safe. It authorizes one hold. Choose **Test Again…** to confirm another reload.
 
-To remove the helper, private PacketLogger copy and virtual driver, choose **Microphone → Uninstall…**. See [setup, privacy and removal](Microphone/README.md).
+To remove the helper, private PacketLogger copy and virtual driver, choose **Microphone → Manage Microphone → Uninstall…**. See [setup, privacy and removal](Microphone/README.md).
 
 ### Fourth-generation Siri Remote microphone (A3592)
 
@@ -191,12 +197,12 @@ Back shares the Menu mapping, and Center shares the original trackpad click mapp
 
 Select a row or click a button on the illustrated remote. A mapping can send a key combination, modifier, mouse button, media key or text. It can also open an app, file or URL, run an Apple Shortcut or shell command, switch pointer modes, or do nothing.
 
-**Shortcut help** — Click **?** in Settings or choose **Glide Help** from the menu bar. Keep the reference open while editing a button or swipe. The running version and build appear at the bottom of Help and in **About Glide**.
+Choose **Keyboard shortcut** for a button or swipe to pick one of the eight presets from **Glide Help**, record a shortcut or enter it manually. Click **?** in Settings or choose **Glide Help** from the menu bar to see the shortcuts. The running version and build appear at the bottom of Help and in **About Glide**.
 
 - **Mission Control** — If Control + Up doesn’t work, choose **TV → Press → Open app, file or URL**, paste `/System/Applications/Mission Control.app` and click **Save**. Leave **Test** before trying the button.
-- **Push to talk** — for an app bound to Right Option, choose **Siri → Press → Modifier key → Right Option**. Leave **Hold** at **None**. Glide holds the key until you release Siri. Your dictation app uses its selected microphone. On a supported remote, you can select **Glide Microphone** and enable unmuting alongside Right Option.
+- **Push to talk** — for an app bound to Right Option, choose **Siri → Press → Modifier key → Right Option**. Leave **Hold** at **None**. Glide holds the key until you release Siri. To use the remote’s audio, follow the Siri editor’s **Microphone** link, choose **Raw Audio** and select **Glide Microphone** in the receiving app.
 - **Press and hold** — a separate **Hold** assignment delays the short action until release. The long action starts at the configured threshold. Leave **Hold** at **None** for immediate key presses and dragging.
-- **Left and right modifiers** — select the side of Command, Option, Control or Shift. For a combination, use **Keyboard shortcut** and the L/R buttons. **Record** listens inside Glide. Stored shortcuts use physical key codes. Key names follow the US layout.
+- **Left and right modifiers** — select the side of Command, Option, Control or Shift. For a combination, open **Keyboard shortcut → Edit keys** and choose **L** or **R**. **Record** listens inside Glide. Stored shortcuts use physical key codes. Key names follow the US layout.
 - **Per-app mappings** — choose **All Apps → Add App…** to override a button for the foreground app. **Use All Apps** restores inheritance. An action keeps the original mapping until release, even when the foreground app changes.
 
 ### Trackpad

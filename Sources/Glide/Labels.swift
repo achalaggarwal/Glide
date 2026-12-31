@@ -113,7 +113,7 @@ extension KeyChord {
 }
 
 extension ModifierKey {
-    private var display: (name: String, symbol: String) {
+    var display: (name: String, symbol: String) {
         switch flag {
         case .maskCommand: ("Command", "⌘")
         case .maskAlternate: ("Option", "⌥")
