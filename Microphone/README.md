@@ -1,8 +1,6 @@
 # Siri Remote microphone
 
-The [public download](https://github.com/achalaggarwal/Glide/releases/download/v0.5.4/Glide-0.5.4-macOS.zip) is Glide 0.5.4 (build 20). Use **Microphone → Unmute while holding Siri** for virtual input in that version.
-
-This guide covers **Glide 0.6.0 (build 21)**, the upcoming release. The [standard source build](../README.md#build-from-source) includes offline English dictation on Apple silicon and Intel. The fourth-generation Siri Remote (A3592) requires Apple silicon and macOS 27.2.1 or later. If you already installed microphone support, [update the helper](#update-or-reinstall) to match the app.
+[Glide 0.6.0 (build 21)](https://github.com/achalaggarwal/Glide/releases/download/v0.6.0/Glide-0.6.0-macOS.zip) includes offline English dictation on Apple silicon and Intel. The fourth-generation Siri Remote (A3592) requires Apple silicon and macOS 27.2.1 or later. If you already installed microphone support, [update the helper](#update-or-reinstall) to match the app.
 
 **Build 20** added experimental microphone access for three more models. Glide looks for first-generation Opus packets on the A1962 and tries the A3592’s Opus format on the A2540 and A2854. All three need live hardware testing in Glide.
 

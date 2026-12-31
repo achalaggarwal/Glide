@@ -1,11 +1,11 @@
 cask "glide" do
-  version "0.5.4"
-  sha256 "ecbffd0df1cf351226947757d2f06f9af456a7b9074e22e1c2fbb6c735ec57c2"
+  version "0.6.0"
+  sha256 "bc4fb1c43009a5af36fca5731588580be597b6f44d3c8b6ace2a20214e5257c9"
 
   url "https://github.com/achalaggarwal/Glide/releases/download/v#{version}/Glide-#{version}-macOS.zip"
   name "Glide"
-  desc "Use a Siri Remote as a trackpad and shortcut controller"
-  homepage "https://github.com/achalaggarwal/Glide"
+  desc "Siri Remote controls, microphone input and offline dictation with TinyASR"
+  homepage "https://glide.ach.al/"
 
   depends_on macos: :sonoma
 
@@ -19,8 +19,11 @@ cask "glide" do
   ]
 
   caveats <<~EOS
-    Manage optional microphone support in Glide’s Microphone tab.
-    After upgrading, choose Quit & Update… to match the helper to the app.
-    To remove microphone support, choose Uninstall… before uninstalling Glide.
+    Microphone setup is optional and requires administrator approval.
+    If you already use it, choose Microphone → Quit & Update… in Glide.
+    For offline English dictation, choose Microphone → Hold Siri → Transcribe.
+    The A3592 remote requires Apple silicon and macOS 27.2.1 or later.
+    To remove microphone support before uninstalling Glide, choose
+    Microphone → Manage Microphone → Uninstall…
   EOS
 end

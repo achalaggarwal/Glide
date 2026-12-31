@@ -1,14 +1,12 @@
 # Glide
 
-Use your Siri Remote as a mouse and shortcut controller for your Mac. Glide lives in the menu bar. You can map each button globally or per app, assign different actions to a press and a hold, and use the touch surface for pointing, scrolling or swiping.
+Use your Siri Remote as a mouse, shortcut controller and dictation microphone for your Mac. Glide lives in the menu bar. You can map each button globally or per app, assign different actions to a press and a hold, and use the touch surface for pointing, scrolling or swiping.
 
 ## Download for macOS
 
-**[Download Glide 0.5.4 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.5.4/Glide-0.5.4-macOS.zip)** · [Install with Homebrew](#homebrew)
+**[Download Glide 0.6.0 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.6.0/Glide-0.6.0-macOS.zip)** · [Install with Homebrew](#homebrew)
 
-**Public release · 0.5.4 (build 20).** The download and Homebrew cask support microphone testing on all five remote models. For virtual input, enable **Microphone → Unmute while holding Siri**.
-
-**Upcoming · 0.6.0 (build 21).** The [source build](#build-from-source) includes offline English [dictation](#local-dictation) by default. Glide checks that the helper responds before capture. The installer waits for the old helper registration to clear during updates. The new **Hold Siri** modes and **Transcriptions** described below apply to 0.6.0.
+**Glide 0.6.0 (build 21)** includes offline English [dictation](#local-dictation). Under **Microphone → Hold Siri**, choose **Transcribe** for text or **Raw Audio** for the virtual microphone.
 
 Glide runs on Apple silicon and Intel Macs with macOS 14 or later. The fourth-generation Siri Remote (A3592) requires Apple silicon and macOS 27.2.1 or later.
 
@@ -20,7 +18,7 @@ Glide runs on Apple silicon and Intel Macs with macOS 14 or later. The fourth-ge
 
 The app is ad hoc signed. The optional installer is unsigned. Neither is notarized by Apple. macOS may block Glide on first launch. Review [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445) and only open software you trust.
 
-[Release notes](https://github.com/achalaggarwal/Glide/releases/tag/v0.5.4) · [App SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.4/Glide-0.5.4-macOS.zip.sha256) · [Source ZIP](https://github.com/achalaggarwal/Glide/releases/download/v0.5.4/Glide-0.5.4-source.zip) · [Source SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.5.4/Glide-0.5.4-source.zip.sha256)
+[Release notes](https://github.com/achalaggarwal/Glide/releases/tag/v0.6.0) · [App SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.6.0/Glide-0.6.0-macOS.zip.sha256) · [Source ZIP](https://github.com/achalaggarwal/Glide/releases/download/v0.6.0/Glide-0.6.0-source.zip) · [Source SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.6.0/Glide-0.6.0-source.zip.sha256)
 
 ### Homebrew
 

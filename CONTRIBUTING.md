@@ -2,7 +2,7 @@
 
 ## Working locally
 
-The 0.6.0 release candidate (build 21) includes TinyASR by default. Install Xcode and stable Rust through [rustup](https://rustup.rs/). The build prefers rustup when available. Install both macOS targets, then run the minimal and TinyASR test suites before building the universal app.
+Glide 0.6.0 (build 21) includes TinyASR by default. Install Xcode and stable Rust through [rustup](https://rustup.rs/). The build prefers rustup when available. Install both macOS targets, then run the minimal and TinyASR test suites before building the universal app.
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
@@ -98,7 +98,7 @@ Verify audio on each hold, mute on release, an unchanged service instance and no
 
 ## Prepare a release
 
-Ship new features in the standard Glide app. Test their entry points in the downloaded build. Use runtime opt-in for features that need extra permissions or setup. Update the version and build in `Resources/Info.plist`. While 0.6.0 is a draft, keep public downloads and Homebrew on 0.5.4.
+Ship new features in the standard Glide app. Test their entry points in the downloaded build. Use runtime opt-in for features that need extra permissions or setup. Update the version and build in `Resources/Info.plist`.
 
 From a clean Git checkout, run `Scripts/source-release.sh`. It exports HEAD, runs `swift test` and `Scripts/build.sh --test`, then packages the default universal app with TinyASR. It compares models, licenses and credits in the downloaded app and installer payload and verifies both architectures for the app, helper, driver and installer tools.
 
