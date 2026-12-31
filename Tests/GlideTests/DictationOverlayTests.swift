@@ -34,8 +34,27 @@ final class DictationOverlayTests: XCTestCase {
         XCTAssertEqual(label(.idle, "Previous hold"), "")
     }
 
-    func testTinyASRBundleLabelDescribesTheCurrentPreview() {
-        let info: [String: Any] = ["CFBundleShortVersionString": "0.5.4", "GlideTinyASR": true]
-        XCTAssertEqual(GlideApp.versionLabel(info: info), "Glide 0.5.4 · TinyASR preview")
+    func testTinyASRUsesTheSameReleaseVersionAsTheStandardBuild() {
+        for bundled in [true, false] {
+            let info: [String: Any] = ["CFBundleShortVersionString": "0.6.0", "CFBundleVersion": "21",
+                                       "GlideTinyASR": bundled]
+            XCTAssertEqual(GlideApp.versionLabel(info: info), "Glide 0.6.0 (build 21)")
+        }
+    }
+
+    @MainActor
+    func testAboutCreditsMatchTheCompiledRecognizer() throws {
+        #if GLIDE_TINYASR
+        let credits = try XCTUnwrap(GlideApp.dictationCredits)
+        var links: [String] = []
+        credits.enumerateAttribute(.link, in: NSRange(location: 0, length: credits.length)) { value, _, _ in
+            if let url = value as? URL { links.append(url.absoluteString) }
+        }
+        XCTAssertEqual(links, ["https://github.com/dkaraush/tinyasr",
+                               "https://huggingface.co/TelegramMessenger/TinyASR",
+                               "https://github.com/snakers4/silero-vad"])
+        #else
+        XCTAssertNil(GlideApp.dictationCredits)
+        #endif
     }
 }

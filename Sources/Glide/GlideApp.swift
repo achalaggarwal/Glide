@@ -20,8 +20,29 @@ enum GlideApp {
         var label = title
         if let version, !version.isEmpty { label += " " + version }
         if let build, !build.isEmpty { label += " (build " + build + ")" }
-        if info?["GlideTinyASR"] as? Bool == true { label += " · TinyASR preview" }
         return label == title ? title + " (development)" : label
+    }
+
+    @MainActor
+    static var dictationCredits: NSAttributedString? {
+        #if GLIDE_TINYASR
+        let style = NSMutableParagraphStyle()
+        style.alignment = .center
+        let credits = NSMutableAttributedString(
+            string: "Offline dictation uses TinyASR,\nTelegram’s model and Silero VAD.",
+            attributes: [.font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+                         .foregroundColor: NSColor.labelColor, .paragraphStyle: style])
+        for (name, address) in [
+            ("TinyASR", "https://github.com/dkaraush/tinyasr"),
+            ("Telegram’s model", "https://huggingface.co/TelegramMessenger/TinyASR"),
+            ("Silero VAD", "https://github.com/snakers4/silero-vad")
+        ] {
+            credits.addAttribute(.link, value: URL(string: address)!, range: (credits.string as NSString).range(of: name))
+        }
+        return credits
+        #else
+        return nil
+        #endif
     }
 
     // Only the command-line diagnostic waits synchronously for XPC.
@@ -244,8 +265,12 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         NSApp.activate(ignoringOtherApps: true)
     }
 
-    @objc private func showAbout() {
-        NSApp.orderFrontStandardAboutPanel(nil)
+    @MainActor @objc private func showAbout() {
+        if let credits = GlideApp.dictationCredits {
+            NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
+        } else {
+            NSApp.orderFrontStandardAboutPanel(nil)
+        }
         NSApp.activate(ignoringOtherApps: true)
     }
 

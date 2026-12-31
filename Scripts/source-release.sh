@@ -21,7 +21,7 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
     .gitattributes .gitignore .github/workflows/check.yml LICENSE README.md CONTRIBUTING.md \
     Package.swift Package.resolved Resources/Info.plist Scripts/Icon.swift Scripts/build.sh Scripts/source-release.sh \
     Sources/Glide Sources/GlideCore Sources/TouchBridge Tests/GlideTests Tests/GlideCoreTests \
-    Resources/Speex-LICENSE.txt Resources/Silero-LICENSE.txt Scripts/prepare-tinyasr.sh \
+    Resources/Speex-LICENSE.txt Resources/Silero-LICENSE.txt Resources/TinyASR-Credits.txt Scripts/prepare-tinyasr.sh \
     Scripts/build-microphone.sh Scripts/build-mic-driver.sh Sources/GlideMicHelper \
     Sources/GlideMicIPC Sources/MicBuffer Tests/GlideMicHelperTests Microphone/README.md \
     Microphone/Driver Microphone/Installer \
@@ -43,6 +43,7 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
     fi
     unset GLIDE_SIGN_IDENTITY GLIDE_BUNDLE_ID
     swift test
+    ./Scripts/build.sh --test
     ./Scripts/build.sh
     codesign --verify --strict dist/Glide.app
     cmp LICENSE dist/Glide.app/Contents/Resources/LICENSE
@@ -50,6 +51,13 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
     test "$(plutil -extract CFBundleIdentifier raw dist/Glide.app/Contents/Info.plist)" = local.glide.remote
     test -s dist/Glide.app/Contents/Resources/Glide.pkg
     cmp Resources/Speex-LICENSE.txt dist/Glide.app/Contents/Resources/Speex-LICENSE.txt
+    assets=dist/Glide.app/Contents/Resources/TinyASR
+    cmp Resources/Silero-LICENSE.txt "$assets/Silero-LICENSE.txt"
+    cmp Resources/TinyASR-Credits.txt "$assets/TinyASR-Credits.txt"
+    cmp .build/tinyasr/source/LICENSE "$assets/LICENSE"
+    for model in en-ru-uk.tzf silero_vad.onnx; do
+        cmp ".build/tinyasr/models/$model" "$assets/$model"
+    done
     cd dist
     /usr/bin/zip -Xqr "$stage/$binary" Glide.app
 )
@@ -60,10 +68,14 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
     codesign --verify --strict --all-architectures Glide.app
     executable=Glide.app/Contents/MacOS/Glide
     test -x "$executable"
-    architectures="$(lipo -archs "$executable")"
-    for arch in arm64 x86_64; do
-        [[ " $architectures " == *" $arch "* ]] || { echo "Missing $arch executable." >&2; exit 1; }
-    done
+    verify_universal() {
+        local file="$1" architectures arch
+        architectures="$(lipo -archs "$file")"
+        for arch in arm64 x86_64; do
+            [[ " $architectures " == *" $arch "* ]] || { echo "Missing $arch in $file." >&2; exit 1; }
+        done
+    }
+    verify_universal "$executable"
     if LC_ALL=C grep -aEq '/Users/|/private/(tmp|var/folders)/|/\.build/' "$executable"; then
         echo "Unexpected local path in release executable." >&2
         exit 1
@@ -72,7 +84,8 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
     # remote access, opens Installer, loads an audio driver or captures sound.
     build="$(plutil -extract CFBundleVersion raw "Glide.app/Contents/Info.plist")"
     test "$("$executable" --version)" = "Glide $version (build $build)"
-    test "$("$executable" --verify-setup)" = "Verified Glide microphone setup"
+    test "$(plutil -extract GlideTinyASR raw Glide.app/Contents/Info.plist)" = true
+    test "$("$executable" --verify-setup)" = $'Verified TinyASR English model\nVerified Glide microphone setup'
     pkgutil --expand-full Glide.app/Contents/Resources/Glide.pkg verified
     payload=verified/GlideAudio.pkg/Payload
     installed="$payload/Applications/Glide.app"
@@ -88,6 +101,12 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
     pkgutil --expand-full "$installed/$remover" removal
     test ! -e removal/Removal.pkg/Payload
     codesign --verify --strict --all-architectures removal/Removal.pkg/Scripts/RemoveMicrophone
+    verify_universal "$installed/Contents/MacOS/Glide"
+    verify_universal "$helper"
+    verify_universal "$driver/Contents/MacOS/GlideMicrophone"
+    verify_universal verified/GlideAudio.pkg/Scripts/InstallPacketLogger
+    verify_universal removal/Removal.pkg/Scripts/RemoveMicrophone
+    diff -r Glide.app/Contents/Resources/TinyASR "$installed/Contents/Resources/TinyASR"
     cache="verified/GlideSetup.pkg/Payload/Glide/Microphone"
     test "$(shasum -a 256 "$cache/Glide.pkg" | awk '{print $1}')" = \
          "$(plutil -extract SHA256 raw "$cache/Info.plist")"
@@ -95,7 +114,7 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
     test ! -e reinstall/GlideSetup.pkg
     diff -r verified/GlideAudio.pkg/Payload reinstall/GlideAudio.pkg/Payload
     diff -r verified/GlideAudio.pkg/Scripts reinstall/GlideAudio.pkg/Scripts
-    for field in CFBundleVersion CFBundleShortVersionString CFBundleIdentifier; do
+    for field in CFBundleVersion CFBundleShortVersionString CFBundleIdentifier GlideTinyASR; do
         test "$(plutil -extract "$field" raw "$installed/Contents/Info.plist")" = \
              "$(plutil -extract "$field" raw Glide.app/Contents/Info.plist)"
     done

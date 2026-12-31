@@ -6,7 +6,9 @@ Use your Siri Remote as a mouse and shortcut controller for your Mac. Glide live
 
 **[Download Glide 0.5.4 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.5.4/Glide-0.5.4-macOS.zip)** · [Install with Homebrew](#homebrew)
 
-Build 20 lets you test the microphone on all five Siri Remote models. On first-generation remotes, Glide now waits for PacketLogger to exit before restoring Bluetooth settings after a reload.
+**Public release · 0.5.4 (build 20).** The download and Homebrew cask support microphone testing on all five remote models. For virtual input, enable **Microphone → Unmute while holding Siri**.
+
+**Upcoming · 0.6.0 (build 21).** The [source build](#build-from-source) includes offline English [dictation](#local-dictation) by default. Glide checks that the helper responds before capture. The installer waits for the old helper registration to clear during updates. The new **Hold Siri** modes and **Transcriptions** described below apply to 0.6.0.
 
 Glide runs on Apple silicon and Intel Macs with macOS 14 or later. The fourth-generation Siri Remote (A3592) requires Apple silicon and macOS 27.2.1 or later.
 
@@ -14,7 +16,7 @@ Glide runs on Apple silicon and Intel Macs with macOS 14 or later. The fourth-ge
 2. Choose **Use Controls Only** or [set up the microphone](#microphone-setup).
 3. Choose **Pair…** and follow the [connection steps](#connect-a-remote).
 
-**Updating an existing microphone installation?** Quit Glide, open the new app and choose **Microphone → Quit & Update…**. Reopen Glide from Applications. The helper must match your app build.
+**Updating an existing microphone installation?** Quit Glide, open the new app and choose **Microphone → Quit & Update…**. After Installer finishes, reopen **Glide** from Applications. The helper accepts only the app packaged with it, even when two copies show the same version.
 
 The app is ad hoc signed. The optional installer is unsigned. Neither is notarized by Apple. macOS may block Glide on first launch. Review [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445) and only open software you trust.
 
@@ -65,11 +67,11 @@ Glide matches the five Bluetooth product IDs in the macOS 27.3 Apple Bluetooth R
 
 Glide works with one remote at a time and targets macOS 14 or later. For either 1st-generation model on macOS 15, use 15.4 or later for driver support. The [trackpad and battery indicator](#private-macos-interfaces) depend on undocumented macOS interfaces. The Siri button is remappable on all five models. Ordinary remote controls work without installing any audio components.
 
-## Local dictation preview
+## Local dictation
 
-The [TinyASR build](CONTRIBUTING.md#tinyasr-preview) includes the English speech model and Silero voice activity detector. Dictation runs offline with no first-run download. The 0.5.4 release and default build omit the model.
+Glide 0.6.0 bundles [TinyASR](#contributing-and-credits), Telegram’s speech model and the Silero voice activity detector for both Apple silicon and Intel. Dictation runs offline with no first-run model download.
 
-1. Install the preview’s matching [audio helper](#microphone-setup), allow Accessibility and connect your remote.
+1. Install the matching [audio helper](#microphone-setup), allow Accessibility and connect your remote.
 2. Choose **Microphone → Hold Siri → Transcribe** and confirm for that model. Glide opens **Transcriptions**, pauses your saved Siri shortcut and mutes the virtual input.
 3. Bring the destination app to the front and hold Siri while you speak. A floating transcript updates without taking focus, even with Glide’s settings closed. Release Siri to finish.
 
@@ -98,9 +100,9 @@ Glide now tries Opus audio on the A1962, A2540 and A2854. Microphone support on 
 | --- | --- |
 | **Off** | Only your saved shortcut runs. |
 | **Raw Audio** | Your shortcut runs and the remote sends audio to **Glide Microphone**. Select that input in the receiving app. |
-| **Transcribe** | [TinyASR](#local-dictation-preview) transcribes locally and pauses your shortcut. Available in the TinyASR build. |
+| **Transcribe** | [TinyASR](#local-dictation) transcribes locally and pauses your shortcut. Included in the standard 0.6.0 build. |
 
-In this preview, Glide warns before enabling audio for a new model. Guarded Bluetooth reload is on by default for all five models and can interrupt connected devices. Previously enabled models keep their setting. Switching between virtual input and dictation preserves it. If you switch reload off, it stays off even after you disable and re-enable audio.
+In 0.6.0, Glide warns before enabling audio for a new model. Guarded Bluetooth reload is on by default for all five models and can interrupt connected devices. Previously enabled models keep their setting. Switching between virtual input and dictation preserves it. If you switch reload off, it stays off even after you disable and re-enable audio.
 
 With reload enabled, Glide can [retry capture once](Microphone/README.md#installation-and-controls) on A2540, A2854 and A3592 if no audio frames arrive within about 1.5 seconds after the helper is ready. Keep holding Siri to allow the retry. Releasing Siri cancels it. Meter tests never retry.
 
@@ -128,14 +130,17 @@ An earlier Intel test on macOS 26.7.3 reported **Bluetooth Profile Required**. G
 
 ## Build from source
 
-To build Glide yourself, install Xcode with Swift 5.10 or later, then run these commands from the project directory.
+To build 0.6.0 from this checkout, install Xcode with Swift 5.10 or later and stable Rust through [rustup](https://rustup.rs/). Run these commands from the project directory.
 
 ```sh
-./Scripts/build.sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+Scripts/build.sh
 open dist/Glide.app
 ```
 
-The build script fetches the pinned CSpeex dependency and creates a locally signed universal app with the microphone installer inside. Building Glide leaves system services and audio devices unchanged. If you prefer to run it from Applications, move it there before granting permissions. For repeated builds, see [keeping Accessibility access](CONTRIBUTING.md#local-signing).
+The script fetches pinned CSpeex and TinyASR dependencies and builds a locally signed universal app with the microphone installer inside. Building leaves system services and audio devices unchanged. To build controls and virtual input without Rust or speech models, use `Scripts/build.sh --without-tinyasr` and open `dist/Minimal/Glide.app`.
+
+If you prefer to run Glide from Applications, move it there before granting permissions. See [build and verification commands](CONTRIBUTING.md#working-locally) and [keeping Accessibility access](CONTRIBUTING.md#local-signing).
 
 ## Connect a remote
 
@@ -236,7 +241,7 @@ Glide has no account, network client or analytics. **Find Remote** filters Bluet
 
 Glide requests the standard product ID and battery level so macOS can handle pairing. It does not save Bluetooth identifiers or read system logs. It saves mappings as plain text in `~/Library/Application Support/Glide/settings.json`. Avoid storing credentials there. If the file cannot be read, Glide disables saving to preserve it.
 
-[Remote microphone setup](Microphone/README.md) installs a local privileged helper and virtual audio driver. Glide saves no recordings. The [TinyASR preview](#local-dictation-preview) saves completed dictation text locally. Apps listening to Glide Microphone can hear you while it is unmuted.
+[Remote microphone setup](Microphone/README.md) installs a local privileged helper and virtual audio driver. Glide saves no recordings. [Local dictation](#local-dictation) saves completed text on this Mac and uses the local clipboard to paste it. Apps listening to Glide Microphone can hear you while it is unmuted.
 
 Glide runs outside the App Sandbox. Mapped commands execute as your user through `/bin/zsh -c` from your home folder. Commands, URLs, apps and Shortcuts can access files or the network. Review any shared mappings before using them.
 
@@ -247,5 +252,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for tests, signing, hardware checks and s
 Pairing references include [Amity’s model identifiers](https://github.com/retsyx/amity/blob/main/pair_tool.py), [Siri Remote pairing advertisements](https://github.com/azais-corentin/siri-remote/blob/main/src/scan.rs) and [Siri Remote Control’s Bluetooth flow](https://github.com/adriel/siri-remote-control/blob/master/Sources/RemoteControl/Services/BluetoothPairing.swift).
 
 Glide links [CSpeex](https://github.com/sbooth/CSpeex) under the [Speex license](Resources/Speex-LICENSE.txt). See the [A1513 protocol notes](https://github.com/The1TrueJoe/siri-remote/blob/main/docs/siri-remote-gen1-findings.md) for background.
+
+English dictation uses [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84) and [Telegram’s TinyASR model](https://huggingface.co/TelegramMessenger/TinyASR) under [Apache 2.0](https://github.com/dkaraush/tinyasr/blob/c2e03f26442ab2e4b9e14c3919a85eede2f86d84/LICENSE). The TinyASR team credits [ESPnet’s YODAS v3](https://huggingface.co/datasets/espnet/yodas3) as the primary training dataset ([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)). Speech detection uses [Silero VAD](https://github.com/snakers4/silero-vad) ([MIT](Resources/Silero-LICENSE.txt)). See **About Glide** and the [bundled credits](Resources/TinyASR-Credits.txt).
 
 Glide is an independent project and is unaffiliated with Apple. Released under the [MIT License](LICENSE).

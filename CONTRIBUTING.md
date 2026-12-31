@@ -2,35 +2,42 @@
 
 ## Working locally
 
-Open `Package.swift` in Xcode or run these commands on macOS.
+The 0.6.0 release candidate (build 21) includes TinyASR by default. Install Xcode and stable Rust through [rustup](https://rustup.rs/). The build prefers rustup when available. Install both macOS targets, then run the minimal and TinyASR test suites before building the universal app.
 
 ```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
 swift test
-./Scripts/build.sh
+Scripts/build.sh --test
+Scripts/build.sh
+dist/Glide.app/Contents/MacOS/Glide --verify-setup
 dist/Glide.app/Contents/MacOS/Glide --diagnose
 dist/Glide.app/Contents/MacOS/Glide --benchmark
 ```
 
-Quit the running app before replacing it. Tests exercise synthetic input and inspect generated Quartz events in memory. A paired remote is optional for the automated tests.
+| Build | App | Tests |
+| --- | --- | --- |
+| `Scripts/build.sh` | `dist/Glide.app` | `Scripts/build.sh --test` |
+| `Scripts/build.sh --tinyasr` | `dist/TinyASR/Glide.app` | `Scripts/build.sh --tinyasr --test` |
+| `Scripts/build.sh --without-tinyasr` | `dist/Minimal/Glide.app` | `swift test` |
+
+The explicit `--tinyasr` alias keeps the previous output path. The minimal build includes controls and virtual audio without Rust or speech models. Opening `Package.swift` directly in Xcode also uses the minimal configuration. Quit Glide before replacing a running copy. Automated tests use synthetic input and inspect generated Quartz events in memory. They need no paired remote.
 
 The diagnostic checks Accessibility, Input Monitoring, touch framework symbols, matching HID interfaces and remote battery levels without claiming the remote. When the installed helper matches, it also checks access over XPC without starting capture. Run `/Applications/Glide.app/Contents/MacOS/Glide --diagnose` to check the installed client. A terminal process may report a different permission state from the running app. The benchmark constructs events in memory and excludes Bluetooth transport, scheduling and system event delivery.
 
-## TinyASR preview
+## TinyASR
 
-Use a current stable Rust toolchain with both macOS targets and Xcode. From a checkout with Rust installed through rustup, run
+The first default build fetches [dkaraush/tinyasr at the pinned revision](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84), [Telegram’s TinyASR model](https://huggingface.co/TelegramMessenger/TinyASR) (`en-ru-uk.tzf`) and [Silero VAD](https://github.com/snakers4/silero-vad) into `.build/tinyasr`. Glide uses English recognition. The script verifies both compressed assets against SHA-256 digests, builds the C API offline for arm64 and x86_64 and bundles the models, licenses and credits in `Glide.app/Contents/Resources/TinyASR`. The app needs no first-run model download. Keep the [README](README.md#contributing-and-credits) and [bundled credits](Resources/TinyASR-Credits.txt) in sync when updating the pin.
+
+The native tests use macOS’s Samantha voice to exercise synthetic speech through Speex, TinyASR and an in-memory AppKit text view. Run the standard commands on an Intel Mac to check native x86_64 behavior. On Apple silicon with Rosetta, check the Intel slice separately.
 
 ```sh
-rustup target add aarch64-apple-darwin x86_64-apple-darwin
-Scripts/build.sh --tinyasr --test
-GLIDE_BUNDLE_ID=local.glide.remote Scripts/build.sh --tinyasr
-dist/TinyASR/Glide.app/Contents/MacOS/Glide --verify-setup
+Scripts/build.sh --test --arch x86_64
+arch -x86_64 dist/Glide.app/Contents/MacOS/Glide --verify-setup
 ```
 
-If Homebrew’s Rust compiler shadows the dual-target rustup toolchain, run `export PATH="$(dirname "$(rustup which cargo)"):$PATH"` before building.
+Report translated runs separately from physical Intel testing. The A3592 remote requires Apple silicon and macOS 27.2.1 or later.
 
-The first build fetches [pinned TinyASR source](https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84), Telegram’s [English pack](https://huggingface.co/TelegramMessenger/TinyASR) and Silero VAD into `.build/tinyasr`. The script verifies both compressed model files against SHA-256 digests and builds the C API offline. It bundles the speech model, voice activity detector and licenses in `Glide.app/Contents/Resources/TinyASR`. The app needs no first-run download. Normal builds need neither Rust nor these downloads. The native test uses macOS’s Samantha voice to exercise synthetic speech through Speex, TinyASR and an in-memory AppKit text view.
-
-Only installing the preview’s microphone package replaces the app and helper in their system locations. The helper pins the client signature. Use a matching bundle identifier and keep a copy of the release download for rollback. To revert, turn off dictation and virtual input, quit the preview, then use the release app’s **Quit & Update…** to restore its matching helper.
+The build leaves system components untouched. For live capture with an existing installation, open the new app and choose **Microphone → Quit & Update…**, then reopen Glide from Applications. The helper pins the installed client signature. To revert, choose **Hold Siri → Off**, quit Glide and use the previous release’s **Quit & Update…** to restore its matching helper.
 
 In the TinyASR build, choose **Microphone → Hold Siri → Transcribe**. Confirm that canceling leaves the tab and mode unchanged. Confirming should open **Transcriptions** and pause the saved shortcut. Open **Transcriptions** manually in **Off** and **Raw Audio** and verify that history and **TinyASR Settings** remain accessible without changing the mode.
 
@@ -77,7 +84,7 @@ On clickpad models (2nd generation or later), check each ring direction and the 
 
 ## Siri Remote microphone
 
-The [microphone preview](Microphone/README.md) is part of the main Swift package. Run `swift test` for offline checks. Keep Bluetooth service signals, radio resets, audio service restarts and real device holds out of automated tests. Exercise the restart request only with a mock executor. Check that the first launch and installer return open Microphone, ordinary launches open Buttons and setup never changes the user’s microphone opt-in. Never submit device identifiers, live traces, audio or Apple tools.
+The [microphone](Microphone/README.md) is part of the main Swift package. Run both [test suites](#working-locally) for audio changes. Keep Bluetooth service signals, radio resets, audio service restarts and real device holds out of automated tests. Exercise the restart request only with a mock executor. Check that the first launch and installer return open Microphone, ordinary launches open Buttons and setup never changes the user’s microphone opt-in. Never submit device identifiers, live traces, audio or Apple tools.
 
 For offline audio tests, cover A1513 Speex, A1962 Opus and its strict Speex fallback, and the shared clickpad Opus format for A2540, A2854 and A3592. Reject malformed packets and unrelated sources. Check that changing models never transfers microphone or reload consent.
 
@@ -91,9 +98,11 @@ Verify audio on each hold, mute on release, an unchanged service instance and no
 
 ## Prepare a release
 
-Ship new features in the standard Glide app. Test their entry points in the downloaded build. Use runtime opt-in for features that need extra permissions or setup. Update the version and build in `Resources/Info.plist` and the download name in the README.
+Ship new features in the standard Glide app. Test their entry points in the downloaded build. Use runtime opt-in for features that need extra permissions or setup. Update the version and build in `Resources/Info.plist`. While 0.6.0 is a draft, keep public downloads and Homebrew on 0.5.4.
 
-From a clean Git checkout, run `./Scripts/source-release.sh`. It exports HEAD, runs the full test suite, builds the universal app and checks the unpacked ZIP. The `--verify-setup` check requires the Microphone tab, an off-by-default microphone and an intact bundled installer. It stages a temporary copy without opening Installer or accessing hardware. The script also checks both client signatures against the helper’s pins, checks for local paths and runs an offline benchmark. It leaves your local `dist/Glide.app` alone.
+From a clean Git checkout, run `Scripts/source-release.sh`. It exports HEAD, runs `swift test` and `Scripts/build.sh --test`, then packages the default universal app with TinyASR. It compares models, licenses and credits in the downloaded app and installer payload and verifies both architectures for the app, helper, driver and installer tools.
+
+The unpacked app’s `--verify-setup` check loads the bundled model and verifies the Microphone tab, an off-by-default microphone and an intact installer. It stages a temporary copy without opening Installer or accessing hardware. The script also checks both client signatures against the helper’s pins, checks for local paths and runs an offline benchmark. It leaves your local `dist/Glide.app` alone.
 
 The build embeds an administrator-only removal package in the client before signing. It exercises removal in a non-root fixture directory with service and preference calls stubbed. The install package contains that signed client. This lets the helper pin both architecture signatures of the installed app. After adding the installer and its digest, the script signs the download again. A second component installs a root-owned copy of the same setup package and its digest for reinstall. It excludes itself and the Apple runtime. Changing the installed client requires rebuilding the package.
 
@@ -101,6 +110,6 @@ The [postinstall script](Microphone/Installer/postinstall) waits for launchd to 
 
 Use the versioned `-macOS.zip` and `-source.zip` files in `dist/` and their matching SHA-256 checksums. Review the source, commit metadata and screenshots for personal data before publishing. Use generic sRGB for screenshots to avoid embedding display hardware profiles. Release builds use the default bundle identifier and an ad hoc signature.
 
-Once the release is public, download the published macOS ZIP and compare it with the tested archive. Update `version` and `sha256` in `Casks/glide.rb` together using that ZIP’s SHA-256. The tap follows `main`, so publish the cask update only after the download works. Test the [Homebrew commands](README.md#homebrew) on a clean Mac and verify the app version before uninstalling. Keep microphone installation and removal in Glide so cask upgrades preserve the optional audio components.
+Once the release is public, download the published macOS ZIP and compare it with the tested archive. Update both README download links, release notes and checksums. Update `version` and `sha256` in `Casks/glide.rb` together using that ZIP’s SHA-256. The tap follows `main`, so publish the cask update only after the download works. Test the [Homebrew commands](README.md#homebrew) on a clean Mac and verify the app version before uninstalling. Keep microphone installation and removal in Glide so cask upgrades preserve the optional audio components.
 
-The GitHub Actions workflow runs the same verification on macOS. It has read-only repository access and does not publish releases. For a downloadable binary, review [Apple’s Developer ID and notarization guidance](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) before distributing the app.
+The [GitHub Actions workflow](.github/workflows/check.yml) runs the same minimal tests, TinyASR tests and default build on macOS. It has read-only repository access and does not publish releases. For a downloadable binary, review [Apple’s Developer ID and notarization guidance](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution) before distributing the app.

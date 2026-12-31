@@ -1,0 +1,17 @@
+Glide uses TinyASR for offline English dictation.
+
+TinyASR recognition library and model pack (en-ru-uk.tzf)
+https://github.com/dkaraush/tinyasr/tree/c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+Telegram Messenger model collection
+https://huggingface.co/TelegramMessenger/TinyASR
+Apache License 2.0 included in LICENSE
+
+TinyASR credits ESPnet's YODAS v3 as the primary source of training data.
+For per-source credits, see the dataset card.
+https://huggingface.co/datasets/espnet/yodas3
+https://creativecommons.org/licenses/by/3.0/
+
+Silero Voice Activity Detection (silero_vad.onnx)
+https://github.com/snakers4/silero-vad
+Copyright (c) 2020-present Silero Team
+MIT License included in Silero-LICENSE.txt

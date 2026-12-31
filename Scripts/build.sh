@@ -6,10 +6,15 @@ umask 022
 
 # The previous flags remain aliases for the same app and test suite.
 case "${1:-}" in --microphone|--universal) shift ;; esac
-tinyasr=""
-if [[ "${1:-}" == --tinyasr ]]; then
-    shift
-    tinyasr="$PWD/.build/tinyasr"
+# The normal download and Homebrew install are the same universal app.
+# Keep the original preview path for scripts that explicitly use --tinyasr.
+destination="$PWD/dist/Glide.app"
+tinyasr="$PWD/.build/tinyasr"
+case "${1:-}" in
+    --tinyasr) destination="$PWD/dist/TinyASR/Glide.app"; shift ;;
+    --without-tinyasr) tinyasr=""; destination="$PWD/dist/Minimal/Glide.app"; shift ;;
+esac
+if [[ -n "$tinyasr" ]]; then
     Scripts/prepare-tinyasr.sh
     native=(-Xswiftc "-I$tinyasr/include" -Xswiftc -DGLIDE_TINYASR -Xlinker "-L$tinyasr")
 fi
@@ -25,7 +30,7 @@ if [[ "${1:-}" == --test ]]; then
     fi
     exec swift test "$@"
 fi
-[[ $# == 0 ]] || { echo "Usage: Scripts/build.sh [--tinyasr] [--test [swift test options]]" >&2; exit 2; }
+[[ $# == 0 ]] || { echo "Usage: Scripts/build.sh [--without-tinyasr|--tinyasr] [--test [swift test options]]" >&2; exit 2; }
 
 identity="${GLIDE_SIGN_IDENTITY:-}"
 if [[ -z "$identity" && -f .glide-sign-identity ]]; then
@@ -70,7 +75,7 @@ if [[ -n "$tinyasr" ]]; then
     assets="$app/Contents/Resources/TinyASR"
     mkdir -p "$assets"
     install -m 644 "$tinyasr/models/en-ru-uk.tzf" "$tinyasr/models/silero_vad.onnx" \
-        "$tinyasr/source/LICENSE" Resources/Silero-LICENSE.txt "$assets/"
+        "$tinyasr/source/LICENSE" Resources/Silero-LICENSE.txt Resources/TinyASR-Credits.txt "$assets/"
 fi
 install -m 755 "$bin/Glide" "$app/Contents/MacOS/Glide"
 /usr/bin/strip -S "$app/Contents/MacOS/Glide"
@@ -90,11 +95,7 @@ codesign --force --options runtime --timestamp=none --sign "$GLIDE_SIGN_IDENTITY
 codesign --verify --strict --all-architectures "$app"
 "$app/Contents/MacOS/Glide" --verify-setup
 
-destination="$PWD/dist/Glide.app"
-if [[ -n "$tinyasr" ]]; then
-    mkdir -p "$PWD/dist/TinyASR"
-    destination="$PWD/dist/TinyASR/Glide.app"
-fi
+mkdir -p "$(dirname "$destination")"
 if [[ -e "$destination" || -L "$destination" ]]; then
     executable="$destination/Contents/MacOS/Glide"
     if [[ -L "$destination" || ! -f "$executable" ]]; then

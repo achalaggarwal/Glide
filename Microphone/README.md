@@ -1,8 +1,10 @@
-# Siri Remote microphone preview
+# Siri Remote microphone
 
-[Download Glide 0.5.4 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.5.4/Glide-0.5.4-macOS.zip) (build 20). If you already installed microphone support, [update the helper](#update-or-reinstall) to match the app.
+The [public download](https://github.com/achalaggarwal/Glide/releases/download/v0.5.4/Glide-0.5.4-macOS.zip) is Glide 0.5.4 (build 20). Use **Microphone → Unmute while holding Siri** for virtual input in that version.
 
-**Build 20** adds experimental microphone access for three more models. Glide looks for first-generation Opus packets on the A1962 and tries the A3592’s Opus format on the A2540 and A2854. All three need live hardware testing in Glide.
+This guide covers **Glide 0.6.0 (build 21)**, the upcoming release. The [standard source build](../README.md#build-from-source) includes offline English dictation on Apple silicon and Intel. The fourth-generation Siri Remote (A3592) requires Apple silicon and macOS 27.2.1 or later. If you already installed microphone support, [update the helper](#update-or-reinstall) to match the app.
+
+**Build 20** added experimental microphone access for three more models. Glide looks for first-generation Opus packets on the A1962 and tries the A3592’s Opus format on the A2540 and A2854. All three need live hardware testing in Glide.
 
 All five models share one PacketLogger runtime, helper and virtual microphone. Glide remembers the Siri mode and reload setting for each model. Choose **Use Controls Only** to skip setup. Open **Microphone** to return.
 
@@ -18,7 +20,7 @@ All five models share one PacketLogger runtime, helper and virtual microphone. G
 
 **Live capture can interrupt Bluetooth devices.** The microphone starts off. An earlier development build captured A1513 audio and delivered it to a separate Core Audio client. During a later hardware test, the Mac’s Bluetooth service crashed and a reload signal from the previous helper interrupted its recovery. The initial crash remains unexplained.
 
-In this preview, the first audio confirmation for each supported model warns that guarded reload starts enabled. The helper verifies Apple’s running Bluetooth service, checks that it is at least 30 seconds old and refuses a signal with the default termination behavior. It targets that same service instance before capture and after removing the temporary preference. It never retries against a replacement, resets the radio or installs a profile. A successful request cannot guarantee that macOS applied or cleared the setting. Avoid live tests if a Bluetooth interruption would be disruptive.
+In 0.6.0, the first audio confirmation for each supported model warns that guarded reload starts enabled. The helper verifies Apple’s running Bluetooth service, checks that it is at least 30 seconds old and refuses a signal with the default termination behavior. It targets that same service instance before capture and after removing the temporary preference. It never retries against a replacement, resets the radio or installs a profile. A successful request cannot guarantee that macOS applied or cleared the setting. Avoid live tests if a Bluetooth interruption would be disruptive.
 
 ## Installation and controls
 
@@ -28,7 +30,7 @@ In this preview, the first audio confirmation for each supported model warns tha
 4. Choose **Pair… → Find Remote** if needed. Hold **Back + Volume Up** (clickpad models) or **Menu + Volume Up** (first generation) near the Mac for five seconds and choose **Connect**. Accept the macOS pairing request for your remote.
 5. Open **Microphone → Hold Siri** directly or follow the **Microphone** link in the Siri button editor. Choose **Off** for your saved shortcut alone or **Raw Audio** to also send audio to **Glide Microphone**. Select that input in the receiving app. Glide leaves the default input and output unchanged. If the input is missing, use **Check Again** after your next normal startup.
 
-For [local dictation](../README.md#local-dictation-preview) in the TinyASR build, choose **Transcribe** under **Hold Siri**. Confirming opens **Transcriptions**, pauses the saved Siri shortcut and keeps the virtual input muted. You can open **Transcriptions** anytime to browse history or change **TinyASR Settings**. macOS may ask you to grant Accessibility again. The speech model and Silero voice activity detector are included for offline use.
+For [local dictation](../README.md#local-dictation), choose **Transcribe** under **Hold Siri**. Confirming opens **Transcriptions**, pauses the saved Siri shortcut and keeps the virtual input muted. You can open **Transcriptions** anytime to browse history or change **TinyASR Settings**. macOS may ask you to grant Accessibility again. The standard app bundles [TinyASR, Telegram’s speech model and Silero VAD](../README.md#contributing-and-credits). The minimal build omits dictation.
 
 Holding Siri in virtual input mode opens the microphone independently of the shortcut’s hold delay. Release sends silence. **Microphone → Test…** pauses the shortcut and virtual input while it runs the local meter. This test never reloads Bluetooth settings. **Test with Reload…** requests a guarded settings reload for just the next test hold. Use **Test Again…** to confirm another reload. Stopping the test or changing remotes cancels an unused request. **Stop Test** returns to normal controls.
 
@@ -58,7 +60,7 @@ Only confirming **Restart Audio** requests a Core Audio restart. The helper perm
 
 ## Update or reinstall
 
-Open the new Glide build and choose **Microphone → Quit & Update…**. The installer waits for launchd to remove the old registration before registering the new helper. Reopen Glide from Applications. The downloaded app and the installed app have different signatures, even when their version numbers match. Updates can reuse Glide’s verified private PacketLogger copy.
+Quit the previous Glide process, open the new app and choose **Microphone → Quit & Update…**. The 0.6.0 installer waits for launchd to remove the old registration before registering the new helper. Reopen Glide from Applications after installation finishes. The downloaded app and the installed app have different signatures, even when their version numbers match. Updates can reuse Glide’s verified private PacketLogger copy.
 
 For a repair, select **Microphone → Manage Microphone → Quit & Reinstall…** in Applications. Glide uses the matching package in `/Library/Application Support/Glide/Microphone`. It contains Glide components and no Apple software. If this package is missing or damaged, open the downloaded Glide app and run setup again.
 

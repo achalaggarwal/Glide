@@ -1,5 +1,5 @@
 #!/bin/bash
-# Only used by build.sh --tinyasr. Keep the standard build free of Rust and model downloads.
+# Build the pinned offline recognizer for both slices of the macOS app.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 root="$PWD/.build/tinyasr"
@@ -29,10 +29,19 @@ for model in en-ru-uk.tzf silero_vad.onnx; do
     gzip -dc "models/$model.gz" > "$root/models/$model"
 done
 
-if ! command -v cargo >/dev/null; then export PATH="$(dirname "$(rustup which cargo)"):$PATH"; fi
+# Homebrew's host-only rustc can otherwise shadow rustup's cross toolchain.
+if command -v rustup >/dev/null && toolchain_cargo="$(rustup which cargo 2>/dev/null)"; then
+    export PATH="$(dirname "$toolchain_cargo"):$PATH"
+fi
+for target in aarch64-apple-darwin x86_64-apple-darwin; do
+    if ! test -d "$(rustc --print target-libdir --target "$target")"; then
+        echo "Missing Rust target. Run rustup target add $target and try again." >&2
+        exit 1
+    fi
+done
 export MACOSX_DEPLOYMENT_TARGET=14.0
 export CARGO_TARGET_DIR="$root/target"
-export RUSTFLAGS="--remap-path-prefix=$HOME=~"
+export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=~"$'\x1f'"--remap-path-prefix=$source_dir=tinyasr"
 slices=()
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
     cargo build --offline --lib --release --features c-api --target "$target"
