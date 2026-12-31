@@ -75,7 +75,9 @@ Glide 0.6.0 bundles [TinyASR](#contributing-and-credits), Telegram’s speech mo
 
 Open **Transcriptions → TinyASR Settings** to change capitalization, punctuation or spacing after paste. Add up to 32 names and phrases in **Keywords**, separated by commas or new lines. TinyASR uses these as local recognition hints. It can ignore common or very short words. Settings take effect on the next hold and leave existing history unchanged.
 
-Glide waits for you to release Siri and for the helper to confirm Bluetooth cleanup. It then replaces this Mac’s clipboard with the final single-line transcript and sends Command-V once at the original app’s current focus. Glide never reads the clipboard or presses Return. Secure input or switching apps cancels automatic paste.
+Glide waits for you to release Siri and for the helper to confirm Bluetooth cleanup. It then replaces this Mac’s clipboard with the final single-line transcript and sends Command-V once to the app that had keyboard focus when you started. Glide never reads the clipboard or presses Return. Secure input or switching apps cancels automatic paste.
+
+To dictate a Spotlight search, press Command-Space before holding Siri. Keep Spotlight open until the text appears. If you dismiss Spotlight before pasting, the transcript stays in **Transcriptions** and Glide leaves the app behind Spotlight untouched.
 
 Open **Transcriptions** anytime to see completed dictations newest first. Viewing history leaves the Siri mode unchanged. Glide saves recognized text in `~/Library/Application Support/Glide/Transcriptions` even if it can’t detect a text field or nothing accepts the paste. Click an entry’s copy button to copy its text. To remove one entry, Control-click it, choose **Delete…** and confirm. Glide cannot recover earlier sessions that were never saved.
 

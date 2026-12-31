@@ -5,6 +5,72 @@ import XCTest
 
 /// Use private pasteboards and collect events without posting to any app.
 final class DictationTargetTests: XCTestCase {
+    func testSpotlightOwnsBothPasteEventsWhileAppBehindItStaysActive() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let spotlight: pid_t = 202
+        var recipients: [pid_t] = []
+        var events: [CGEventType] = []
+        let target = try XCTUnwrap(DictationTarget.capture(
+            board: board, allowed: { true }, keyboardOwner: { spotlight }
+        ) { event, pid in
+            XCTAssertEqual(board.string(forType: .string), "Find this")
+            recipients.append(pid)
+            events.append(event.type)
+        })
+        XCTAssertTrue(target.insert("Find this"))
+        XCTAssertEqual(recipients, [spotlight, spotlight])
+        XCTAssertEqual(events, [.keyDown, .keyUp])
+    }
+
+    func testChangingKeyboardOwnerDoesNotPasteIntoAnotherProcess() throws {
+        let app: pid_t = 101, spotlight: pid_t = 202
+        let cases: [(pid_t, pid_t?)] = [(spotlight, app), (app, spotlight), (spotlight, nil), (spotlight, 303)]
+        for (start, end) in cases {
+            let board = NSPasteboard.withUniqueName()
+            defer { board.releaseGlobally() }
+            let before = board.changeCount
+            var owner: pid_t? = start
+            let target = try XCTUnwrap(DictationTarget.capture(
+                board: board, allowed: { true }, keyboardOwner: { owner }
+            ) { _, _ in XCTFail("The original owner lost keyboard focus") })
+            owner = end
+            XCTAssertFalse(target.insert("Private search"))
+            XCTAssertEqual(board.changeCount, before)
+        }
+    }
+
+    func testSpotlightClosesDuringClipboardWrite() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let before = board.changeCount
+        let target = try XCTUnwrap(DictationTarget.capture(
+            board: board, allowed: { true }, keyboardOwner: { board.changeCount == before ? 202 : 101 }
+        ) { _, _ in XCTFail("Never fall back to the app beneath Spotlight") })
+        XCTAssertFalse(target.insert("Find this"))
+        XCTAssertEqual(board.string(forType: .string), "Find this")
+    }
+
+    func testCaptureRequiresKnownOwnerAndPasteStillRequiresAuthorization() throws {
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
+        let before = board.changeCount
+        var allowed = true
+        func capture(_ owner: pid_t?) -> DictationTarget? {
+            DictationTarget.capture(board: board, allowed: { allowed }, keyboardOwner: { owner }) {
+                _, _ in XCTFail("Paste must stay blocked")
+            }
+        }
+        XCTAssertNil(capture(nil))
+        XCTAssertNil(capture(0))
+        XCTAssertNil(capture(-1))
+        let target = try XCTUnwrap(capture(101))
+        allowed = false
+        XCTAssertNil(capture(101))
+        XCTAssertFalse(target.insert("Private search"))
+        XCTAssertEqual(board.changeCount, before)
+    }
+
     func testInsertRechecksFocusAndNeverRetries() {
         var focused = true
         var attempts = 0

@@ -42,7 +42,7 @@ The on-demand helper accepts the exact app build packaged with it. Glide checks 
 
 Hold Siri to dictate. A floating transcript updates while you speak without taking focus, even with Glide’s settings closed. Glide can transcribe without detecting a text field. Drafts stay in Glide.
 
-Release Siri to finish. Once the helper confirms Bluetooth cleanup, Glide replaces this Mac’s clipboard with the final single-line transcript and sends Command-V once to the original foreground app. It never reads the clipboard or presses Return. Secure input or switching apps cancels automatic paste.
+Release Siri to finish. Once the helper confirms Bluetooth cleanup, Glide replaces this Mac’s clipboard with the final single-line transcript and sends Command-V once to the app that had keyboard focus at the start of the hold. For a Spotlight search, open Spotlight before holding Siri and leave it open until the text appears. Glide skips the paste if it can’t confirm the same keyboard owner, you switch apps or secure input is active. It never reads the clipboard or presses Return.
 
 Glide saves recognized text in `~/Library/Application Support/Glide/Transcriptions` even when automatic paste is blocked or nothing accepts it. **Transcriptions** shows the newest session first. Click an entry’s copy button to copy its text or Control-click it and choose **Delete…**. Glide cannot recover unsaved past sessions.
 

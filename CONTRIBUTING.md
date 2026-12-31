@@ -43,7 +43,9 @@ In the TinyASR build, choose **Microphone → Hold Siri → Transcribe**. Confir
 
 For a live check, select **Transcribe**, close Glide’s settings and use a disposable TextEdit document and clipboard contents. Hold Siri and speak with pauses. The floating transcript should update without taking focus, changing the clipboard or pasting. Check that even a short press stops capture on release.
 
-Verify that only release and a positive cleanup reply allow Glide to replace the clipboard with a single line using `.currentHostOnly` and send Command-V once at the original app’s current focus. Glide must never read the clipboard or press Return. Secure input and switching apps should block automatic paste. Confirm the saved shortcut works after turning dictation off.
+Verify that only release and a positive cleanup reply allow Glide to replace the clipboard with a single line using `.currentHostOnly` and send Command-V once to the original keyboard owner. Glide must never read the clipboard or press Return. Secure input and switching apps should block automatic paste. Confirm the saved shortcut works after turning dictation off.
+
+With TextEdit active, open Spotlight using Command-Space. Hold Siri, speak a test query and release. Check that Spotlight receives the query once without submitting it and TextEdit stays unchanged. Repeat, dismissing Spotlight before release. Check that Glide saves the transcript in **Transcriptions** without pasting into TextEdit.
 
 Verify one **Transcriptions** entry per completed dictation, newest first, including when no editable field is detected, paste is blocked or the app ignores Command-V. Check that entries survive a relaunch, the copy button copies one entry and **Delete…** removes only the selected entry. Keep test text disposable and out of logs.
 
