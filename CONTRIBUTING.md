@@ -100,7 +100,7 @@ Verify audio on each hold, mute on release, an unchanged service instance and no
 
 Ship new features in the standard Glide app. Test their entry points in the downloaded build. Use runtime opt-in for features that need extra permissions or setup. Update the version and build in `Resources/Info.plist`.
 
-Check the website previews against the release build for both remote types. The website and README share `docs/clickpad.png` and `docs/glide.png` for Buttons. The Trackpad, Microphone and Transcriptions views use the same names with `-trackpad`, `-microphone` and `-transcriptions` before the extension. Use 1444 × 1132 sRGB captures with sample data, then verify the feature and remote switches on the site.
+Check all five website preview tabs against the release build for both remote types. The website and README share `docs/clickpad.png` and `docs/glide.png` for Buttons. Add `-trackpad`, `-microphone`, `-transcriptions` or `-test` before the extension for the other views. Use 1444 × 1132 sRGB captures with sample data. If the native tabs move, realign `.app-tabs` in `docs/index.html`. Verify that clicking each tab or opening a feature selects the matching image on both remotes.
 
 From a clean Git checkout, run `Scripts/source-release.sh`. It exports HEAD, runs `swift test` and `Scripts/build.sh --test`, then packages the default universal app with TinyASR. It compares models, licenses and credits in the downloaded app and installer payload and verifies both architectures for the app, helper, driver and installer tools.
 

@@ -106,8 +106,19 @@ h1{font-size:clamp(3.3rem,5.35vw,4.82rem);line-height:1.035;letter-spacing:-.052
 /* Product tour */
 .tour{display:grid;grid-template-columns:1.22fr 1fr;column-gap:8%;align-items:center;padding:clamp(64px,7.3vw,112px) 0 clamp(78px,9vw,128px)}
 .tour h2{margin-bottom:26px}
-.preview{min-width:0;align-self:center}
+.preview{min-width:0;align-self:start;margin-top:clamp(64px,6vw,88px)}
+.app-screen{position:relative}
 .shot{display:block;width:100%;height:auto;border-radius:2.25%/2.88%;box-shadow:0 26px 60px -18px #223f6552,0 4px 9px #1b3b5e12}
+/* The same 1444 × 1132 frame and native segmented control appear in every capture. */
+.app-tabs{position:absolute;z-index:1;left:calc(526 / 1444 * 100%);right:calc(56 / 1444 * 100%);top:calc(152 / 1132 * 100%);height:calc(48 / 1132 * 100%);display:grid;grid-template-columns:144fr 162fr 184fr 228fr 144fr}
+.app-tabs button{position:relative;border-radius:9% / 25%}
+.app-tabs button::before{content:"";position:absolute;inset:50% 0 auto;transform:translateY(-50%);height:max(100%,44px)}
+.app-tabs button[aria-selected=true]{background:#1279ee17;box-shadow:inset 0 0 0 1px #126bc451}
+@media(hover:hover){
+  .app-tabs button:hover{background:#197fe82e;box-shadow:inset 0 0 0 1px #126bc49c}
+}
+.app-tabs button:focus-visible{outline:2px solid #0356c3;outline-offset:1px;z-index:1}
+.app-tabs button:active{background:#197fe845}
 .switch{background:#eaf0f6;gap:3px;border-radius:99px;padding:4px;width:max-content;max-width:100%}
 .preview .switch{margin:34px auto 0}
 .switch button{border-radius:99px;gap:8px;line-height:1.3;padding:11px 20px;justify-content:center;font-size:.94rem;font-weight:600;letter-spacing:-.01em;color:#44546a}
@@ -229,7 +240,7 @@ tbody td:last-child{padding-right:0}
   .tour,.setup .wrap{display:flex;flex-direction:column;gap:42px;align-items:stretch}
   .tour{padding-block:45px 70px}
   .tour h2{margin-bottom:14px}
-  .preview{width:100%}
+  .preview{width:100%;margin-top:0}
   .preview .switch{margin-top:25px}
   summary{font-size:1.135rem;gap:13px;padding:20px 0}
   .setup,.support{padding-block:60px}
@@ -258,7 +269,7 @@ tbody td:last-child{padding-right:0}
   th{white-space:normal}
 }
 @media(scripting:none){
-  .switch,.copy,.menu,.remote-key,.mic{display:none}
+  .switch,.copy,.menu,.remote-key,.mic,.app-tabs{display:none}
   #brew-panel{margin-top:32px}
 }
 @media(prefers-reduced-motion:reduce){
@@ -292,6 +303,7 @@ tbody td:last-child{padding-right:0}
     <symbol id="apple" viewBox="0 0 24 26"><path d="M19.09 13.73c-.03-3.11 2.54-4.62 2.66-4.69-1.46-2.13-3.72-2.42-4.52-2.45-1.92-.21-3.75 1.14-4.72 1.14-.98 0-2.48-1.12-4.08-1.09-2.1.03-4.04 1.22-5.12 3.1-2.19 3.8-.56 9.43 1.58 12.5 1.04 1.5 2.28 3.18 3.91 3.12 1.57-.06 2.17-1.01 4.06-1.01 1.9 0 2.44 1.01 4.1.98 1.69-.03 2.76-1.53 3.8-3.04 1.2-1.74 1.7-3.43 1.73-3.52-.04-.02-3.35-1.29-3.4-5.04ZM15.99 4.57c.87-1.05 1.46-2.5 1.3-3.95-1.25.06-2.76.84-3.65 1.88-.8.93-1.51 2.42-1.32 3.85 1.39.11 2.79-.7 3.67-1.78Z"/></symbol>
     <symbol id="out" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
     <symbol id="transcript" viewBox="0 0 24 24"><path d="M3 5h18M3 12h18M3 19h10M16 16h5m-2.5 0v6m-2.5 0h5"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.25"/><path d="m7.8 12.2 2.9 2.9 5.8-6.2"/></symbol>
     <symbol id="terminal" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="m6.5 9 3 3-3 3m6 0h5"/></symbol>
     <symbol id="download" viewBox="0 0 24 24"><path d="M12 2v13m-5-5 5 5 5-5M3 15v3a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-3"/></symbol>
     <symbol id="command" viewBox="0 0 24 24"><path d="M8.5 8.5h-3a3 3 0 1 1 3-3v13a3 3 0 1 1-3-3h13a3 3 0 1 1-3 3v-13a3 3 0 1 1 3 3z"/></symbol>
@@ -354,7 +366,18 @@ tbody td:last-child{padding-right:0}
 
   <section class="tour wrap" id="features" aria-labelledby="tour-title">
     <figure class="preview">
-      <img class="shot" src="./clickpad-transcriptions.png" width="1444" height="1132" alt="Glide’s Transcriptions tab for a silver Siri Remote with a clickpad.">
+      <div class="app-screen">
+        <div class="app-tabs" role="tablist" aria-label="Glide settings preview">
+          <button type="button" role="tab" id="tab-buttons" aria-label="Buttons" aria-selected="false" aria-controls="app-view" tabindex="-1"></button>
+          <button type="button" role="tab" id="tab-trackpad" aria-label="Trackpad" aria-selected="false" aria-controls="app-view" tabindex="-1"></button>
+          <button type="button" role="tab" id="tab-microphone" aria-label="Microphone" aria-selected="false" aria-controls="app-view" tabindex="-1"></button>
+          <button type="button" role="tab" id="tab-dictation" aria-label="Transcriptions" aria-selected="true" aria-controls="app-view"></button>
+          <button type="button" role="tab" id="tab-test" aria-label="Test" aria-selected="false" aria-controls="app-view" tabindex="-1"></button>
+        </div>
+        <div id="app-view" role="tabpanel" aria-labelledby="tab-dictation" tabindex="0">
+          <img class="shot" src="./clickpad-transcriptions.png" width="1444" height="1132" alt="Glide’s Transcriptions tab for a silver Siri Remote with a clickpad.">
+        </div>
+      </div>
       <div class="switch" role="group" aria-label="Remote preview">
         <button aria-pressed="true" data-device="clickpad">Clickpad</button>
         <button aria-pressed="false" data-device="touch">Touch surface</button>
@@ -399,12 +422,17 @@ tbody td:last-child{padding-right:0}
           <p>You can try the experimental microphone on all five Siri Remote models. It uses Bluetooth diagnostics and can interrupt other devices. <a href="#mic-setup">Set up the microphone</a></p>
         </div>
       </details>
+      <details name="features" id="test" data-tab="Test">
+        <summary><svg class="icon" aria-hidden="true"><use href="#check"/></svg>Test your remote</summary>
+        <div class="body">
+          <p>Open <b>Test</b> in Glide. Press a button to see it light up or slide a finger across the touch surface to move the dot. Your shortcuts stay paused until you leave Test.</p>
+        </div>
+      </details>
       <details name="features" id="menubar-controls" data-tab="Buttons">
         <summary><svg class="icon" aria-hidden="true"><use href="#menubar"/></svg>Manage it from the menu bar</summary>
         <div class="body">
           <p>Check <b>Launch at Login</b> at the bottom of Settings to start Glide in the menu bar when you sign in. It’s off by default.</p>
           <p>Pause and resume control, reconnect the remote, swap trackpad modes or open Glide Help for common keyboard shortcuts. Glide watches for reconnections and shows battery and charging status when macOS provides them.</p>
-          <p>In Settings, open <b>Test</b> to check the buttons and touch surface without triggering their assigned actions.</p>
         </div>
       </details>
     </div>
@@ -506,6 +534,7 @@ tbody td:last-child{padding-right:0}
 <span>brew upgrade --cask achalaggarwal/glide/glide</span></code></pre>
           </div>
           <p>If you use the microphone, choose <b>Microphone → Quit &amp; Update…</b> in the new app. Approve the matching helper and reopen Glide from Applications.</p>
+          <p>The microphone installer replaces Glide. If macOS asks for Accessibility or Input Monitoring again, grant access to the copy in Applications after setup finishes.</p>
         </div>
       </details>
       <details id="pairing">
@@ -592,34 +621,68 @@ tbody td:last-child{padding-right:0}
     Transcriptions: {clickpad: './clickpad-transcriptions.png', touch: './glide-transcriptions.png'},
     Trackpad: {clickpad: './clickpad-trackpad.png', touch: './glide-trackpad.png'},
     Buttons: {clickpad: './clickpad.png', touch: './glide.png'},
-    Microphone: {clickpad: './clickpad-microphone.png', touch: './glide-microphone.png'}
+    Microphone: {clickpad: './clickpad-microphone.png', touch: './glide-microphone.png'},
+    Test: {clickpad: './clickpad-test.png', touch: './glide-test.png'}
   };
+  const appView = $('#app-view');
+  const tabs = all('.app-tabs button').map(button => ({
+    button, feature: document.getElementById(button.id.slice('tab-'.length))
+  }));
+  tabs.forEach(({button, feature}, index) => {
+    button.addEventListener('click', () => {
+      feature.open = true;
+      showPreview(feature.dataset.tab);
+    });
+    button.addEventListener('keydown', event => {
+      const last = tabs.length - 1;
+      const destination = {
+        ArrowLeft: index === 0 ? last : index - 1,
+        ArrowRight: index === last ? 0 : index + 1,
+        Home: 0, End: last
+      }[event.key];
+      if (destination === undefined || event.altKey || event.metaKey || event.ctrlKey) return;
+      event.preventDefault();
+      const next = tabs[destination].button;
+      next.focus({preventScroll:true});
+      next.click();
+    });
+  });
+
   let previewTab = $('.features details[open]')?.dataset.tab ?? 'Transcriptions';
   let shot = $('.shot');
   let requested = shot;
   async function showPreview(tab = previewTab) {
     previewTab = tab;
+    for (const {button, feature} of tabs) {
+      const selected = feature.dataset.tab === tab;
+      button.tabIndex = selected ? 0 : -1;
+      button.setAttribute('aria-selected', selected);
+      if (selected) appView.setAttribute('aria-labelledby',button.id);
+    }
     const device = $('[data-device][aria-pressed="true"]').dataset.device;
     const src = screenshots[tab][device];
     if (requested.getAttribute('src') === src) return;
     requested = shot;
+    appView.removeAttribute('aria-busy');
     if (shot.getAttribute('src') === src) return;
 
     // Keep the current frame visible during loading. Only the latest selection can replace it.
     const next = shot.cloneNode();
     requested = next;
+    appView.setAttribute('aria-busy','true');
     next.src = src;
     const remote = device === 'touch' ? 'a black first-generation Siri Remote' : 'a silver Siri Remote with a clickpad';
     next.alt = `Glide’s ${tab} tab for ${remote}.`;
     try {
       await next.decode();
+      if (requested !== next) return;
+      shot.replaceWith(next);
+      shot = next;
     } catch {
       if (requested === next) requested = shot;
-      return;
+    } finally {
+      if (requested === shot) appView.removeAttribute('aria-busy');
     }
-    if (requested !== next) return;
-    shot.replaceWith(next);
-    shot = next;
   }
   for (const feature of all('.features details')) {
     feature.addEventListener('toggle', () => {
