@@ -294,8 +294,7 @@ final class ClickpadVoiceTests: XCTestCase {
             XCTAssertTrue(mic.reloadOnHold)
             XCTAssertTrue(hold.starts.isEmpty)
             for route in [MicrophoneDestination.virtualInput, .dictation, .meter] {
-                mic.edge(down: true, destination: route, product: model.rawValue,
-                         tapThreshold: model.hasClickpad ? 0.4 : nil)
+                mic.edge(down: true, destination: route, product: model.rawValue)
                 XCTAssertEqual(hold.starts.last, route)
                 XCTAssertEqual(hold.reload, route != .meter)
                 mic.stop()

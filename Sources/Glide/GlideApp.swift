@@ -20,7 +20,7 @@ enum GlideApp {
         var label = title
         if let version, !version.isEmpty { label += " " + version }
         if let build, !build.isEmpty { label += " (build " + build + ")" }
-        if info?["GlideTinyASR"] as? Bool == true { label += " · TinyASR hands-free preview" }
+        if info?["GlideTinyASR"] as? Bool == true { label += " · TinyASR preview" }
         return label == title ? title + " (development)" : label
     }
 
@@ -107,17 +107,19 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var item: NSStatusItem!
     private var timer: Timer?
     private var microphoneIndicator: AnyCancellable?
+    private var dictationOverlay: DictationOverlay?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let event = NSAppleEventManager.shared().currentAppleEvent
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(appChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         center.addObserver(self, selector: #selector(suspend), name: NSWorkspace.willSleepNotification, object: nil)
-        center.addObserver(self, selector: #selector(cancelHandsFree), name: NSWorkspace.screensDidSleepNotification, object: nil)
+        center.addObserver(self, selector: #selector(screensDidSleep), name: NSWorkspace.screensDidSleepNotification, object: nil)
         center.addObserver(self, selector: #selector(resume), name: NSWorkspace.didWakeNotification, object: nil)
         center.addObserver(self, selector: #selector(suspend), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
         center.addObserver(self, selector: #selector(resume), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
         installMenus()
+        if TinyASR.available { dictationOverlay = DictationOverlay(microphone: model.microphone) }
         let launch = MicrophoneLaunch.consume(bundled: MicrophoneInstaller.bundled != nil)
         if launch == .removal {
             launch.reconcile(&model.config, componentsPresent: MicrophoneSetup.hasComponents)
@@ -168,17 +170,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         // Keep microphone activity visible even when Settings is closed.
         let remote = item.button?.image
         let microphone = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "Remote microphone active")
-        let listening = NSImage(systemSymbolName: "mic.circle.fill", accessibilityDescription: "Hands-free microphone")
         let transcription = NSImage(systemSymbolName: "text.cursor", accessibilityDescription: "Transcribing")
         microphoneIndicator = model.microphone.$status
             .removeDuplicates()
-            .combineLatest(model.microphone.$handsFree.removeDuplicates())
-            .sink { [weak self] status, handsFree in
+            .sink { [weak self] status in
                 guard let self else { return }
                 switch status {
                 case .starting, .live:
-                    item.button?.image = handsFree ? listening : microphone
-                    item.button?.toolTip = handsFree ? "Hands-free microphone" : "Remote microphone active"
+                    item.button?.image = microphone
+                    item.button?.toolTip = "Remote microphone active"
                 case .transcribing:
                     item.button?.image = transcription
                     item.button?.toolTip = "Transcribing…"
@@ -198,7 +198,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
         let title: String
-        if (model.dictating || model.handsFreeEnabled), case .failed(let message) = model.microphone.status {
+        if model.dictating, case .failed(let message) = model.microphone.status {
             title = message
         } else {
             title = model.status + (model.battery.map { " · " + $0.label } ?? "")
@@ -208,10 +208,6 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
             status.image = NSImage(systemSymbolName: battery.symbol, accessibilityDescription: "Remote battery")
         }
         menu.addItem(.separator())
-        if model.microphone.handsFree {
-            let stop = model.dictating ? "Stop Dictation" : "Mute Microphone"
-            menu.addItem(withTitle: stop, action: #selector(stopHandsFree), keyEquivalent: "").target = self
-        }
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(withTitle: model.paused ? "Resume" : "Pause", action: #selector(togglePause), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Reconnect", action: #selector(reconnect), keyEquivalent: "").target = self
@@ -231,12 +227,15 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
 
     @objc private func setMode(_ sender: NSMenuItem) { model.config.pad.mode = PadMode.allCases[sender.tag] }
     @objc private func togglePause() { model.paused.toggle() }
-    @objc private func stopHandsFree() { model.microphone.stopHandsFree() }
-    @objc private func cancelHandsFree() {
-        if model.handsFreeEnabled { model.microphone.stop() }
+    @MainActor @objc private func screensDidSleep() {
+        if model.microphone.isDictating { model.microphone.stop() }
+        dictationOverlay?.dismiss()
     }
     @objc private func appChanged(_ event: Notification) { model.changedApplication(event) }
-    @objc private func suspend() { model.suspend() }
+    @MainActor @objc private func suspend() {
+        model.suspend()
+        dictationOverlay?.dismiss()
+    }
     @objc private func resume() { model.resume() }
     @objc private func reconnect() { model.restart() }
 

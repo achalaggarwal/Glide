@@ -14,11 +14,11 @@ struct DictationTarget {
 
     var isCurrent: Bool { Thread.isMainThread && check() }
 
-    func insert(_ text: String, separate: Bool = false, trailingSpace: Bool = false) -> Bool {
+    func insert(_ text: String, trailingSpace: Bool = false) -> Bool {
         let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !line.isEmpty, !line.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }),
               isCurrent else { return false }
-        return write((separate ? " " : "") + line + (trailingSpace ? " " : ""))
+        return write(line + (trailingSpace ? " " : ""))
     }
 
     static func capture() -> Self? {

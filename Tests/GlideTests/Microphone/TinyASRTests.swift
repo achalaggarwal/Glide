@@ -1,5 +1,6 @@
 import AVFAudio
 import AppKit
+import Combine
 import GlideCore
 import XCTest
 @testable import Glide
@@ -129,58 +130,55 @@ final class TinyASRTests: XCTestCase {
     }
 
     @MainActor
-    func testNativeTapDictationInsertsDuringPauseAndFlushesOnceOnSecondTap() throws {
+    func testNativeHoldPreviewsDuringPauseAndDeliversTwoPhrasesInOnePaste() throws {
         let frames = try speechFrames()
         let local = DictationEngine.local(model: TinyASR(directory: assets.appendingPathComponent("models")))
-        let live = expectation(description: "First phrase delivered while listening")
-        let final = expectation(description: "Second phrase delivered after stop")
+        let live = expectation(description: "First phrase visible while listening")
+        let final = expectation(description: "Both phrases delivered after release")
         let editor = NSTextView(frame: .zero)
         var writes: [String] = []
         let field = DictationTarget(isCurrent: { true }, insert: { text in
             editor.setAccessibilitySelectedText(text)
             writes.append(text)
-            if writes.count == 1 { live.fulfill() } else { final.fulfill() }
+            final.fulfill()
             return true
         })
         let engine = DictationEngine(available: { true }, capture: { field },
                                      makeStream: local.makeStream, transcribe: local.transcribe)
         let hold = DictationHold()
-        let mic = SiriMicrophone(recognizer: engine, uptime: { 10 }) { _ in hold }
+        let mic = SiriMicrophone(recognizer: engine) { _ in hold }
+        let preview = mic.$liveTranscript.first { $0.lowercased().contains("lazy dog") }.sink { _ in live.fulfill() }
+        defer { preview.cancel() }
+        var history: [String] = []
+        mic.onTranscription = { history.append($0) }
         let product = RemoteModel.a2540.rawValue
         mic.remoteChanged(RemoteIdentity(product: product, identifier: "fixture"))
-        func tap() {
-            mic.edge(down: true, destination: .dictation, product: product, tapThreshold: 0.4)
-            mic.edge(down: false, destination: .dictation, product: product, tapThreshold: 0.4)
-        }
-
-        tap()
+        mic.edge(down: true, destination: .dictation, product: product)
         hold.emit(.requested)
         for frame in frames { hold.emit(.dictationFrame(frame, level: 0.5)) }
         let silence = [Int16](repeating: 0, count: 320)
         for _ in 0..<200 { hold.emit(.dictationFrame(silence, level: 0)) }
         wait(for: [live], timeout: 10)
-        XCTAssertTrue(mic.handsFree)
+        XCTAssertTrue(mic.isDictating)
         XCTAssertEqual(hold.stops, 0)
-        XCTAssertEqual(writes.count, 1)
-        let first = try XCTUnwrap(writes.first)
-        XCTAssertEqual(first, first.trimmingCharacters(in: .whitespacesAndNewlines))
+        XCTAssertTrue(writes.isEmpty)
+        XCTAssertTrue(history.isEmpty)
 
         for frame in frames { hold.emit(.dictationFrame(frame, level: 0.5)) }
-        tap()
-        XCTAssertFalse(mic.handsFree)
+        mic.edge(down: false, destination: .dictation, product: product)
+        XCTAssertTrue(mic.isDictating)
+        XCTAssertFalse(mic.liveTranscript.isEmpty)
         XCTAssertEqual(hold.stops, 1)
-        XCTAssertEqual(writes, [first])
+        XCTAssertTrue(writes.isEmpty)
         hold.emit(.cleanup(true))
         wait(for: [final], timeout: 10)
         XCTAssertEqual(mic.status, .idle)
-        XCTAssertEqual(writes.count, 2)
-        let second = try XCTUnwrap(writes.last)
-        XCTAssertEqual(second, " " + second.trimmingCharacters(in: .whitespacesAndNewlines))
-        XCTAssertEqual(editor.string, first + second)
-        for phrase in writes.map({ $0.lowercased() }) {
-            XCTAssertEqual(phrase.components(separatedBy: "quick brown fox").count, 2, phrase)
-            XCTAssertEqual(phrase.components(separatedBy: "lazy dog").count, 2, phrase)
-        }
+        XCTAssertFalse(mic.isDictating)
+        XCTAssertEqual(writes, [editor.string])
+        XCTAssertEqual(history, writes)
+        let text = editor.string.lowercased()
+        XCTAssertEqual(text.components(separatedBy: "quick brown fox").count, 3)
+        XCTAssertEqual(text.components(separatedBy: "lazy dog").count, 3)
     }
 
     @MainActor

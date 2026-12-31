@@ -94,11 +94,6 @@ struct SettingsView: View {
                 Spacer(minLength: 0)
                 footer
             }
-            .overlay(alignment: .bottom) {
-                if section != .transcriptions && model.dictating {
-                    LiveTranscriptOverlay(microphone: model.microphone)
-                }
-            }
             .padding(.horizontal, 28)
             .padding(.vertical, 24)
             .frame(width: 487, height: 566)
@@ -211,7 +206,6 @@ struct SettingsView: View {
 
     private func edit(_ input: Control) {
         if input == .siri && model.dictating { section = .transcriptions }
-        else if input == .siri && model.handsFreeEnabled { section = .microphone }
         else { editor = input }
     }
 
@@ -219,24 +213,23 @@ struct SettingsView: View {
         VStack(spacing: 0) {
             ForEach(inputs) { input in
                 let value = model.assignment(input, app: app)
-                let audio = input == .siri && (model.dictating || model.handsFreeEnabled)
-                let audioName = model.dictating ? "Dictate in English" : "Glide Microphone"
+                let dictating = input == .siri && model.dictating
                 Button { edit(input) } label: {
                     HStack(spacing: 11) {
                         Image(systemName: input.symbol(hasClickpad: model.hasClickpad)).frame(width: 20).foregroundStyle(.secondary)
                         Text(input.label(hasClickpad: model.hasClickpad)).fontWeight(.medium)
                         Spacer(minLength: 8)
-                        if !audio && !app.isEmpty && model.config.customized(input, app: app) {
+                        if !dictating && !app.isEmpty && model.config.customized(input, app: app) {
                             Circle().fill(Color.accentColor).frame(width: 5, height: 5)
                         }
-                        Text(audio ? audioName : value.press.label)
-                            .foregroundStyle(!audio && value.press == .none ? .tertiary : .secondary)
+                        Text(dictating ? "Dictate in English" : value.press.label)
+                            .foregroundStyle(!dictating && value.press == .none ? .tertiary : .secondary)
                             .lineLimit(1).truncationMode(.middle).layoutPriority(-1)
-                        if !audio && input == .siri && model.config.microphoneEnabled(for: model.remoteModel) {
+                        if !dictating && input == .siri && model.config.microphoneEnabled(for: model.remoteModel) {
                             Image(systemName: "mic.fill").foregroundStyle(.secondary)
                                 .accessibilityLabel("Unmute Glide Microphone while held")
                         }
-                        if !audio && value.hold != .none {
+                        if !dictating && value.hold != .none {
                             Image(systemName: "timer").foregroundStyle(.secondary).help("Hold for " + value.hold.label)
                         }
                         Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold))

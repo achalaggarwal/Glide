@@ -119,13 +119,12 @@ struct MicrophonePanel: View {
 
     private enum Confirmation: Hashable, Identifiable {
         case restart, test(RemoteModel, reload: Bool), enable(RemoteModel), dictate(RemoteModel)
-        case handsFree(RemoteModel), reloadOnHold(RemoteModel), uninstall
+        case reloadOnHold(RemoteModel), uninstall
         var id: Self { self }
     }
 
     private var enabled: Bool { model.config.microphoneEnabled(for: model.remoteModel) }
     private var routeAvailable: Bool { model.dictating ? setup.canTest : setup.available }
-    private var offersTap: Bool { enabled && model.remoteModel?.hasClickpad == true }
     private var testing: Bool { model.mode == .testMicrophone }
     private var ready: Bool {
         model.remoteModel != nil && !model.paused && model.hidError == nil && model.windowVisible
@@ -154,7 +153,7 @@ struct MicrophonePanel: View {
         VStack(spacing: 14) {
             if transcriptions {
                 dictationControls
-                TranscriptionList(history: model.transcriptions, liveText: microphone.liveTranscript)
+                TranscriptionList(history: model.transcriptions)
                     .background(color, in: RoundedRectangle(cornerRadius: 13))
                     .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.08)))
                     .padding(.bottom, 14)
@@ -229,10 +228,7 @@ struct MicrophonePanel: View {
                         .fontWeight(.medium)
                         .foregroundStyle(monitoring && microphone.status == .live ? Color.green : .primary)
                     Spacer(minLength: 4)
-                    if microphone.handsFree {
-                        Button("Stop", action: microphone.stopHandsFree)
-                            .buttonStyle(.borderedProminent)
-                    } else if testing {
+                    if testing {
                         if microphone.canRepeatReloadTest, let remote = model.remoteModel {
                             Button("Test Again…") { confirmation = .test(remote, reload: true) }
                                 .disabled(!ready || !canStartTest || microphone.cleanupFailed)
@@ -251,7 +247,7 @@ struct MicrophonePanel: View {
                         .disabled(!ready || !canManage || microphone.cleanupFailed)
                     }
                 }
-                RemoteWaveform(levels: monitoring ? microphone.levels : []).frame(height: offersTap ? 48 : 70)
+                RemoteWaveform(levels: monitoring ? microphone.levels : []).frame(height: 70)
                 RemoteLevelMeter(level: monitoring ? microphone.level : 0)
             }
         }
@@ -344,9 +340,7 @@ struct MicrophonePanel: View {
                                           save: microphone.updateDictationSettings)
                 }
                 Spacer()
-                if model.dictating && microphone.handsFree {
-                    Button("Stop", action: microphone.stopHandsFree)
-                } else if !setup.canTest {
+                if !setup.canTest {
                     Button("Set Up Microphone…", action: showSetup)
                 } else if model.dictating {
                     Text(virtualStatus).foregroundStyle(.secondary)
@@ -362,7 +356,7 @@ struct MicrophonePanel: View {
                 MicrophoneSwitch(label: "Dictate in English", enabled: dictate,
                                  available: TinyASR.available && model.trusted && setup.canTest && ready && !microphone.cleanupFailed)
                     .disabled(!canManage)
-                if model.dictating { sessionOptions(remote) }
+                if model.dictating { reloadOption(remote) }
             }
         }
     }
@@ -399,28 +393,18 @@ struct MicrophonePanel: View {
                 MicrophoneSwitch(label: "Unmute while holding Siri", enabled: unmute,
                                  available: setup.available && ready && !microphone.cleanupFailed)
                     .disabled(!canManage)
-                if enabled && !model.dictating { sessionOptions(remote) }
+                if enabled && !model.dictating { reloadOption(remote) }
             }
         }
     }
 
-    @ViewBuilder private func sessionOptions(_ remote: RemoteModel) -> some View {
-        if offersTap {
-            let toggle = Binding(get: { model.handsFreeEnabled }, set: { value in
-                guard model.remoteModel == remote else { return }
-                if value { confirmation = .handsFree(remote) }
-                else { model.config.setHandsFreeEnabled(false, for: remote) }
-            })
-            MicrophoneSwitch(label: "Tap to toggle (up to \(SiriMicrophone.handsFreeSeconds)s)",
-                             enabled: toggle, available: routeAvailable && ready && canManage && !microphone.cleanupFailed)
-                .disabled(testing)
-        }
+    @ViewBuilder private func reloadOption(_ remote: RemoteModel) -> some View {
         let reload = Binding(get: { microphone.reloadOnHold }, set: { value in
             guard model.remoteModel == remote else { return }
             if value { confirmation = .reloadOnHold(remote) }
             else { microphone.setReloadOnHold(false) }
         })
-        MicrophoneSwitch(label: model.handsFreeEnabled ? "Reload Bluetooth settings on start" : "Reload Bluetooth settings on hold", enabled: reload,
+        MicrophoneSwitch(label: "Reload Bluetooth settings on hold", enabled: reload,
                          available: routeAvailable && ready && !microphone.cleanupFailed)
             .disabled(!canManage)
     }
@@ -454,8 +438,8 @@ struct MicrophonePanel: View {
     }
 
     private func card<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(spacing: offersTap ? 10 : 14, content: content)
-            .padding(offersTap ? 13 : 16)
+        VStack(spacing: 14, content: content)
+            .padding(16)
             .background(color, in: RoundedRectangle(cornerRadius: 13))
             .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.primary.opacity(0.08)))
     }
@@ -538,17 +522,6 @@ struct MicrophonePanel: View {
                                    !microphone.cleanupFailed, !model.activity.held.contains(.siri) else { return }
                              model.mode = .testMicrophone
                              if reload { microphone.armReloadTest() }
-                         }, secondaryButton: .cancel())
-        case .handsFree(let remote):
-            let output = model.dictating
-                ? "At each pause, Glide replaces the clipboard and pastes the finished phrase."
-                : "Apps using Glide Microphone can hear you until you stop."
-            return Alert(title: Text("Keep the \(remote.modelNumber) mic on after a tap?"),
-                         message: Text("Tap Siri to start or stop. Your Siri shortcut pauses. \(output)\n\nSome remotes report a hold as a tap. Check the menu bar mic and stop there if needed. Capture ends after \(SiriMicrophone.handsFreeSeconds) seconds or sooner if audio stops.\n\nSystem-wide Bluetooth diagnostics can expose other devices’ traffic or interrupt connections."),
-                         primaryButton: .default(Text("Enable")) {
-                             guard model.remoteModel == remote, enabled, ready, routeAvailable, canManage,
-                                   !microphone.cleanupFailed, !model.activity.held.contains(.siri) else { return }
-                             model.config.setHandsFreeEnabled(true, for: remote)
                          }, secondaryButton: .cancel())
         case .reloadOnHold(let remote):
             let output = model.dictating ? "Glide will dictate locally." : "Apps using Glide Microphone can hear you during capture."

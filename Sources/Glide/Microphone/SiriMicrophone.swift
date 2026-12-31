@@ -27,17 +27,6 @@ final class SiriMicrophone: ObservableObject {
     @Published private(set) var testFrames = 0
     @Published private(set) var presses = 0
     @Published private(set) var requested = false
-    @Published private(set) var handsFree = false
-    // Finish before the helper closes its independent 58–59 second
-    // diagnostics window. Never cycle Bluetooth to extend a session.
-    static let handsFreeSeconds = 55
-    // Mapping delays can be as long as 1.5 seconds. A long shortcut
-    // preference must never turn an ordinary mic hold into a toggle.
-    static let maximumTapSeconds = 0.4
-    private let uptime: () -> TimeInterval
-    private var tapDeadline: TimeInterval?
-    private var sessionDeadline: TimeInterval?
-    private var sessionTimer: DispatchSourceTimer?
     private enum ReloadTest { case off, armed, spent }
     @Published private var reloadTest = ReloadTest.off
     var reloadArmed: Bool { reloadTest == .armed }
@@ -131,7 +120,7 @@ final class SiriMicrophone: ObservableObject {
         dictationSettings = normalized
     }
 
-    var previewEnabled = false
+    @Published private(set) var isDictating = false
     @Published private(set) var liveTranscript = ""
     var onTranscription: (String) -> Void = { _ in }
     var onStreamLost: () -> Void = {}
@@ -148,12 +137,10 @@ final class SiriMicrophone: ObservableObject {
     convenience init() { self.init(preferences: .standard) { RemoteVoiceHold(remote: $0) } }
 
     init(preferences: UserDefaults? = nil, recognizer: DictationEngine = .local(),
-         uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
          makeHold: @escaping (RemoteIdentity) -> MicrophoneHold) {
         self.preferences = preferences
         if let preferences { dictationSettings = DictationSettings.load(from: preferences) }
         self.recognizer = recognizer
-        self.uptime = uptime
         self.makeHold = makeHold
         for model in RemoteModel.allCases {
             guard let stored = preferences?.object(forKey: Self.reloadKey(model)) else { continue }
@@ -161,25 +148,17 @@ final class SiriMicrophone: ObservableObject {
         }
     }
 
-    func edge(down: Bool, destination: MicrophoneDestination?, product: Int?, tapThreshold: TimeInterval? = nil) {
+    func edge(down: Bool, destination: MicrophoneDestination?, product: Int?) {
         // HID only sends transitions. An up, even with no active capture,
         // must cancel a down that arrived during the previous cleanup.
         deferredInput = nil
         if destination != nil || current != nil {
             Self.log.info("Siri \(down ? "down" : "up", privacy: .public)")
         }
-        if handsFree {
-            if down { stopHandsFree() }
-            return
-        }
-        let now = uptime()
         guard down, let destination, let product else {
             if current != nil {
                 if down { stop() }
-                else if let tapDeadline, now < tapDeadline, tapThreshold != nil,
-                        destination == currentDestination, product == selected?.product {
-                    continueAfterTap()
-                } else { finishPress() }
+                else { finishPress() }
             }
             return
         }
@@ -192,20 +171,23 @@ final class SiriMicrophone: ObservableObject {
         reloadTest = destination == .meter && reload ? .spent : .off
         if let cleanupFailure { status = .failed(cleanupFailure); return }
         if cleanupPending {
-            if destination == .virtualInput && reload && tapThreshold == nil { deferredInput = selected }
+            if destination == .virtualInput && reload { deferredInput = selected }
             return
         }
         if destination == .dictation {
             guard recognizer.available() else { status = .failed("TinyASR unavailable"); return }
-            let press = DictationPress(target: recognizer.capture(), settings: dictationSettings)
+            let press = DictationPress(target: recognizer.capture(), settings: dictationSettings,
+                                       stream: recognizer.makeStream?(dictationSettings.keywords))
             dictation = press
-            if previewEnabled { startStream(press) }
+            press.stream?.preview = { [weak self, weak press] draft in
+                guard let self, let press, self.dictation === press, !press.finished else { return }
+                press.draft = draft
+                // TinyASR clears a partial just before delivering a commit.
+                // Leave the last preview visible until its replacement arrives.
+                if !draft.isEmpty { self.showPreview(press) }
+            }
         }
         let clickpad = model.hasClickpad
-        if clickpad, destination != .meter, let tapThreshold, tapThreshold > 0 {
-            tapDeadline = now + min(tapThreshold, Self.maximumTapSeconds)
-            sessionDeadline = now + Double(Self.handsFreeSeconds)
-        }
         let hold = makeHold(selected)
         current = hold
         let press = UUID()
@@ -214,6 +196,7 @@ final class SiriMicrophone: ObservableObject {
         testFrames = 0
         requested = false
         status = .starting
+        if destination == .dictation { isDictating = true }
         if destination == .meter {
             presses += 1
             levels = []
@@ -301,127 +284,86 @@ final class SiriMicrophone: ObservableObject {
         }
     }
 
-    private func continueAfterTap() {
-        tapDeadline = nil
-        if let press = dictation {
-            if press.stream == nil { startStream(press) }
-            guard press.stream != nil else {
-                stop()
-                status = .failed("Can’t start continuous dictation")
-                return
-            }
-        }
-        handsFree = true
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + 0.5, repeating: 0.5)
-        timer.setEventHandler { [weak self] in self?.checkHandsFree() }
-        sessionTimer = timer
-        timer.resume()
+    private func showPreview(_ press: DictationPress) {
+        let preview = press.preview
+        if !preview.isEmpty, preview != liveTranscript { liveTranscript = preview }
     }
 
-    func checkHandsFree() {
-        guard handsFree, let sessionDeadline else { return }
-        if let target = dictation?.target, !target.isCurrent {
-            cancelDictation()
-        } else if uptime() >= sessionDeadline { stopHandsFree() }
-    }
-
-    func stopHandsFree() {
-        if handsFree { finishPress() }
-    }
-
-    private func startStream(_ press: DictationPress) {
-        press.stream = recognizer.makeStream?(press.settings.keywords)
-        press.stream?.preview = { [weak self, weak press] draft in
-            guard let self, let press, self.dictation === press else { return }
-            press.draft = draft
-            self.liveTranscript = press.preview
-        }
-    }
-
-    // Holds preview words in Glide and paste once on release. A latched
-    // session can also paste settled phrases while capture is still live.
     private func submit(_ press: DictationPress, final: Bool) {
-        guard let stream = press.stream else { return }
         let samples = press.samples
         press.samples = []
-        stream.submit(samples, final: final) { [weak self, weak press] result in
-            guard let self, let press, self.dictation === press else { return }
+        let complete: (Result<String, Error>) -> Void = { [weak self, weak press] result in
+            guard let self, let press, self.dictation === press, !press.finished else { return }
             switch result {
             case .failure:
                 self.stop()
                 self.status = .failed("Transcription failed")
             case .success(let text):
-                press.commit(text)
-                self.liveTranscript = press.preview
-                if self.handsFree && !text.isEmpty { _ = press.deliver() }
-                if final {
-                    press.result = .success(press.text)
-                    self.deliverIfReady()
-                }
+                press.commit(text, final: final)
+                self.showPreview(press)
+                if final { self.deliverIfReady() }
             }
         }
+        if let stream = press.stream {
+            stream.submit(samples, final: final, completion: complete)
+        } else {
+            recognizer.transcribe(samples, press.settings.keywords, complete)
+        }
     }
 
-    /// Both HID button-up and an in-band release finish the same press.
-    /// A tap cancelled before the stream request is not a failed capture.
+    /// Either HID button-up or an in-band release ends capture. Keep the
+    /// same dictation and its visible text while the final words arrive.
     private func finishPress() {
-        let press = dictation
-        let emptyMeter = currentDestination == .meter && requested && testFrames == 0
         let reason = pendingMeterReason ?? "No audio received"
-        stop()
-        guard !cleanupFailed else { return }
-        if emptyMeter { status = .failed(reason) }
-        guard let press else { return }
-        guard press.received > 0 else { status = .failed(reason); return }
-        dictation = press
-        liveTranscript = press.preview
-        status = .transcribing
-        if press.stream != nil {
-            submit(press, final: true)
+        guard let press = dictation, press.received > 0 else {
+            let empty = dictation != nil || (currentDestination == .meter && requested && testFrames == 0)
+            stop()
+            if empty && !cleanupFailed { status = .failed(reason) }
             return
         }
-        recognizer.transcribe(press.samples, press.settings.keywords) { [weak self, weak press] result in
-            guard let self, let press, self.dictation === press else { return }
-            if case .success(let text) = result { press.commit(text) }
-            press.result = result
-            self.deliverIfReady()
-        }
-        press.samples = []
+        status = .transcribing
+        stopCapture()
+        guard dictation === press, !cleanupFailed else { return }
+        submit(press, final: true)
     }
 
-    // The original app is optional. Final Paste still requires a positive
-    // cleanup receipt for this exact press and a matching activation.
+    // Final recognition and diagnostic cleanup run in parallel. Neither
+    // alone can authorize a paste, and partial words never enter history.
     private func deliverIfReady() {
-        guard !cleanupPending, !cleanupFailed, let press = dictation, let result = press.result else { return }
-        dictation = nil
-        liveTranscript = ""
-        switch result {
-        case .failure: status = .failed("Transcription failed")
-        case .success:
-            guard !press.text.isEmpty else { status = .failed("No speech detected"); return }
-            onTranscription(press.text)
-            let sent = press.deliver()
-            Self.log.info("Transcription complete, paste sent: \(sent, privacy: .public)")
-            status = sent ? .idle : .failed("Paste unavailable")
+        guard current == nil, !cleanupPending, !cleanupFailed, let press = dictation, press.finished else { return }
+        let text = press.text
+        guard !text.isEmpty else {
+            endDictation()
+            status = .failed("No speech detected")
+            return
         }
+        onTranscription(text)
+        guard dictation === press else { return }
+        let sent = press.target?.insert(text, trailingSpace: press.settings.trailingSpace) == true
+        Self.log.info("Transcription complete, paste sent: \(sent, privacy: .public)")
+        endDictation()
+        status = sent ? .idle : .failed("Paste unavailable")
     }
 
     func cancelDictation() {
-        // Activation is sticky. Returning to the original app must not
-        // resurrect a pending Paste, even if recognition finishes later.
+        // Returning to the original app must never restore a cancelled Paste.
+        // The user can still retrieve the completed hold in Transcriptions.
         dictation?.target = nil
-        if dictation != nil && handsFree { stopHandsFree() }
+    }
+
+    private func endDictation() {
+        dictation = nil
+        if isDictating { isDictating = false }
+        if !liveTranscript.isEmpty { liveTranscript = "" }
     }
 
     func stop() {
-        sessionTimer?.cancel()
-        sessionTimer = nil
-        sessionDeadline = nil
-        tapDeadline = nil
-        if handsFree { handsFree = false }
-        dictation = nil
-        if !liveTranscript.isEmpty { liveTranscript = "" }
+        endDictation()
+        if status != .idle { status = .idle }
+        stopCapture()
+    }
+
+    private func stopCapture() {
         deferredInput = nil
         let hold = current
         current = nil
@@ -444,10 +386,9 @@ final class SiriMicrophone: ObservableObject {
         levelExpiry?.cancel()
         levelExpiry = nil
         if level != 0 { level = 0 }
-        if status != .idle { status = .idle }
     }
 
-    deinit { sessionTimer?.cancel(); current?.stop() }
+    deinit { current?.stop() }
 }
 
 private extension MicrophoneDestination {

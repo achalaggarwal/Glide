@@ -5,19 +5,19 @@ import Foundation
 final class DictationPress {
     var target: DictationTarget?
     let settings: DictationSettings
+    let stream: DictationStreaming?
     var samples: [Int16] = []
-    var result: Result<String, Error>?
-    var stream: DictationStreaming?
     private(set) var received = 0
-    private(set) var text = ""
-    private(set) var pendingText = ""
-    private var didInsert = false
+    private(set) var finished = false
+    private var committed = ""
     var draft = ""
-    var preview: String { [text, settings.formatted(draft)].filter { !$0.isEmpty }.joined(separator: " ") }
+    var text: String { settings.formatted(committed) }
+    var preview: String { settings.formatted(committed + " " + draft) }
 
-    init(target: DictationTarget?, settings: DictationSettings) {
+    init(target: DictationTarget?, settings: DictationSettings, stream: DictationStreaming?) {
         self.target = target
         self.settings = settings
+        self.stream = stream
     }
 
     func append(_ frame: [Int16]) -> Bool {
@@ -27,23 +27,12 @@ final class DictationPress {
         return true
     }
 
-    func commit(_ phrase: String) {
-        let line = settings.formatted(phrase)
-        guard !line.isEmpty else { return }
-        text += (text.isEmpty ? "" : " ") + line
-        pendingText += (pendingText.isEmpty ? "" : " ") + line
-    }
-
-    func deliver() -> Bool {
-        guard !pendingText.isEmpty else { return didInsert }
-        guard target?.insert(pendingText, separate: didInsert && !settings.trailingSpace,
-                             trailingSpace: settings.trailingSpace) == true else {
-            target = nil
-            return false
+    func commit(_ phrase: String, final: Bool) {
+        if !phrase.isEmpty { committed += (committed.isEmpty ? "" : " ") + phrase }
+        if final {
+            draft = ""
+            finished = true
         }
-        pendingText = ""
-        didInsert = true
-        return true
     }
 }
 
@@ -73,7 +62,7 @@ protocol DictationStreaming: AnyObject {
     func submit(_ samples: [Int16], final: Bool, completion: @escaping (Result<String, Error>) -> Void)
 }
 
-/// The same serial queue owns the shared model for both streaming and holds.
+/// The same serial queue owns the model for all holds.
 /// Cancellation releases the press, so queued chunks can be skipped entirely.
 private final class LocalDictationStream: DictationStreaming {
     private let model: TinyASR

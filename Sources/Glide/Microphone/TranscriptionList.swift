@@ -3,7 +3,6 @@ import SwiftUI
 
 struct TranscriptionList: View {
     @ObservedObject var history: TranscriptionHistory
-    let liveText: String
     @State private var copied: UUID?
     @State private var deleting: TranscriptionHistory.Entry?
     @State private var copyFailed = false
@@ -13,15 +12,8 @@ struct TranscriptionList: View {
             if let error = history.error {
                 Label(error, systemImage: "exclamationmark.triangle").padding(10)
             }
-            if !liveText.isEmpty {
-                LiveTranscript(text: liveText)
-                Divider()
-            }
             if history.entries.isEmpty {
-                if liveText.isEmpty {
-                    ContentUnavailableView("No Transcriptions", systemImage: "text.quote")
-                }
-                Spacer(minLength: 0)
+                ContentUnavailableView("No Transcriptions", systemImage: "text.quote")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -74,35 +66,5 @@ struct TranscriptionList: View {
     static func copy(_ entry: TranscriptionHistory.Entry, to board: NSPasteboard) -> Bool {
         board.clearContents()
         return board.setString(entry.text, forType: .string)
-    }
-}
-
-struct LiveTranscript: View {
-    let text: String
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Image(systemName: "waveform").foregroundStyle(.tint)
-            Text(verbatim: text)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .lineLimit(4)
-                .truncationMode(.head)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 13)
-        .accessibilityElement(children: .combine)
-    }
-}
-
-struct LiveTranscriptOverlay: View {
-    @ObservedObject var microphone: SiriMicrophone
-
-    var body: some View {
-        if !microphone.liveTranscript.isEmpty {
-            LiveTranscript(text: microphone.liveTranscript)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 13))
-                .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
-                .allowsHitTesting(false)
-        }
     }
 }

@@ -33,7 +33,7 @@ final class DictationTargetTests: XCTestCase {
         XCTAssertEqual(written, ["Café 👩🏽‍💻 こんにちは!"])
     }
 
-    func testEachPhraseIsOnTheClipboardBeforeOneCommandVWithoutSubmit() {
+    func testFullHoldIsOnTheClipboardBeforeOneCommandVWithoutSubmit() {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         var events: [CGEvent] = []
@@ -42,11 +42,10 @@ final class DictationTargetTests: XCTestCase {
             events.append(event)
             if event.type == .keyDown { pasted.append(board.string(forType: .string)) }
         }
-        XCTAssertTrue(target.insert("  Café\n☕️  "))
-        XCTAssertTrue(target.insert("Second phrase.", separate: true))
-        XCTAssertEqual(pasted, ["Café ☕️", " Second phrase."])
-        XCTAssertEqual(board.string(forType: .string), " Second phrase.")
-        XCTAssertEqual(events.map(\.type), [.keyDown, .keyUp, .keyDown, .keyUp])
+        XCTAssertTrue(target.insert("  Café\n☕️   Second phrase.  ", trailingSpace: true))
+        XCTAssertEqual(pasted, ["Café ☕️ Second phrase. "])
+        XCTAssertEqual(board.string(forType: .string), "Café ☕️ Second phrase. ")
+        XCTAssertEqual(events.map(\.type), [.keyDown, .keyUp])
         XCTAssertTrue(events.allSatisfy {
             $0.flags == .maskCommand && $0.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_ANSI_V)
         })
