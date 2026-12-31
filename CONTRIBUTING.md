@@ -100,6 +100,8 @@ Verify audio on each hold, mute on release, an unchanged service instance and no
 
 Ship new features in the standard Glide app. Test their entry points in the downloaded build. Use runtime opt-in for features that need extra permissions or setup. Update the version and build in `Resources/Info.plist`.
 
+Check the website previews against the release build for both remote types. The website and README share `docs/clickpad.png` and `docs/glide.png` for Buttons. The Trackpad, Microphone and Transcriptions views use the same names with `-trackpad`, `-microphone` and `-transcriptions` before the extension. Use 1444 × 1132 sRGB captures with sample data, then verify the feature and remote switches on the site.
+
 From a clean Git checkout, run `Scripts/source-release.sh`. It exports HEAD, runs `swift test` and `Scripts/build.sh --test`, then packages the default universal app with TinyASR. It compares models, licenses and credits in the downloaded app and installer payload and verifies both architectures for the app, helper, driver and installer tools.
 
 The unpacked app’s `--verify-setup` check loads the bundled model and verifies the Microphone tab, an off-by-default microphone and an intact installer. It stages a temporary copy without opening Installer or accessing hardware. The script also checks both client signatures against the helper’s pins, checks for local paths and runs an offline benchmark. It leaves your local `dist/Glide.app` alone.
