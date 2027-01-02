@@ -49,6 +49,27 @@ final class DictationTests: XCTestCase {
         hold.emit(.dictationFrame([3, 4], level: 0.8))
     }
 
+    func testPreloadOnlyWarmsAvailableRecognizerWithoutStartingAHold() {
+        var preloads = 0
+        let engine = DictationEngine(available: { self.available }, capture: {
+            XCTFail("Preload must not access the focused field")
+            return nil
+        }, preload: { preloads += 1 }) { _, _, _ in XCTFail("Unexpected transcription") }
+        let mic = SiriMicrophone(recognizer: engine) { _ in
+            XCTFail("Preload must not start remote capture")
+            return self.hold
+        }
+        available = false
+        mic.preloadDictation()
+        XCTAssertEqual(preloads, 0)
+        available = true
+        mic.preloadDictation()
+        XCTAssertEqual(preloads, 1)
+        XCTAssertEqual(mic.status, .idle)
+        XCTAssertFalse(mic.isDictating)
+        XCTAssertTrue(hold.starts.isEmpty)
+    }
+
     func testOnlySiriIsInterceptedAndMeterStillWins() {
         for remote in RemoteModel.allCases {
             for input in Control.buttons {

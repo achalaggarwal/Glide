@@ -157,6 +157,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     private var dictationOverlay: DictationOverlay?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        model.microphone.preloadDictation()
         let event = NSAppleEventManager.shared().currentAppleEvent
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(appChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)

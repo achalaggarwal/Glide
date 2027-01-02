@@ -105,6 +105,15 @@ final class TinyASR {
     }
     #endif
 
+    /// Load speech and voice activity models only. Each Siri press still
+    /// creates a separate session with the current keywords.
+    func preload() {
+        #if GLIDE_TINYASR
+        do { _ = try loadModel() }
+        catch { SiriMicrophone.log.error("TinyASR preload failed. Will retry on dictation.") }
+        #endif
+    }
+
     // TinyASR pairs adjacent words in its highest-priority source, even across
     // newlines. A standalone punctuation token keeps separate names apart.
     static func keywordContext(_ keywords: String) -> String {

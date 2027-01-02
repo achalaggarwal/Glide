@@ -67,7 +67,7 @@ Glide works with one remote at a time and targets macOS 14 or later. For either 
 
 ## Local dictation
 
-Glide 0.6.0 bundles [TinyASR](#contributing-and-credits), Telegram’s speech model and the Silero voice activity detector for both Apple silicon and Intel. Dictation runs offline with no first-run model download.
+Glide 0.6.0 bundles [TinyASR](#contributing-and-credits), Telegram’s speech model and the Silero voice activity detector for both Apple silicon and Intel. Glide loads the models in the background at launch. Dictation runs offline and starts listening only when you hold Siri.
 
 1. Install the matching [audio helper](#microphone-setup), allow Accessibility and connect your remote.
 2. Choose **Microphone → Hold Siri → Transcribe** and confirm for that model. Glide opens **Transcriptions**, pauses your saved Siri shortcut and mutes the virtual input.

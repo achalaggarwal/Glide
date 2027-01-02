@@ -174,6 +174,11 @@ final class SiriMicrophone: ObservableObject {
         }
     }
 
+    func preloadDictation() {
+        guard recognizer.available() else { return }
+        recognizer.preload()
+    }
+
     func edge(down: Bool, destination: MicrophoneDestination?, product: Int?) {
         // HID only sends transitions. An up, even with no active capture,
         // must cancel a down that arrived during the previous cleanup.

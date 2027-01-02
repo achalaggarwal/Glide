@@ -39,12 +39,16 @@ final class DictationPress {
 struct DictationEngine {
     let available: () -> Bool
     let capture: () -> DictationTarget?
+    var preload: () -> Void = {}
     var makeStream: ((String) -> DictationStreaming)? = nil
     let transcribe: ([Int16], String, @escaping (Result<String, Error>) -> Void) -> Void
 
     static func local(model: TinyASR = TinyASR()) -> Self {
         let queue = DispatchQueue(label: "Glide.TinyASR", qos: .userInitiated)
+        // The first hold can arrive during launch. Its samples queue behind
+        // the load and use the same model, without blocking remote input.
         return Self(available: { TinyASR.available }, capture: DictationTarget.capture,
+                    preload: { queue.async { model.preload() } },
                     makeStream: { LocalDictationStream(model: model, queue: queue, keywords: $0) }) {
             samples, keywords, complete in
             queue.async {

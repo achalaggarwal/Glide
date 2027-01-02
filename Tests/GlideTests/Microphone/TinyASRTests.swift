@@ -51,6 +51,18 @@ final class TinyASRTests: XCTestCase {
         .deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent(".build/tinyasr")
 
+    func testPreloadedModelIsReusedForFirstStream() throws {
+        let link = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: assets.appendingPathComponent("models"))
+        let model = TinyASR(directory: link)
+        model.preload()
+        // Make a second load impossible, leaving the real fixtures untouched.
+        try FileManager.default.removeItem(at: link)
+        let stream = try model.makeStream()
+        let text = try stream.push(speechFrames().flatMap { $0 }) + stream.finish()
+        XCTAssertTrue(text.lowercased().contains("quick brown fox"), text)
+    }
+
     func testNativeSilenceAndQuietNoiseProduceNoWords() throws {
         let recognizer = TinyASR(directory: assets.appendingPathComponent("models"))
         XCTAssertEqual(try recognizer.transcribe([]), "")
@@ -143,7 +155,7 @@ final class TinyASRTests: XCTestCase {
             final.fulfill()
             return true
         })
-        let engine = DictationEngine(available: { true }, capture: { field },
+        let engine = DictationEngine(available: { true }, capture: { field }, preload: local.preload,
                                      makeStream: local.makeStream, transcribe: local.transcribe)
         let hold = DictationHold()
         let mic = SiriMicrophone(recognizer: engine) { _ in hold }
@@ -153,6 +165,7 @@ final class TinyASRTests: XCTestCase {
         mic.onTranscription = { history.append($0) }
         let product = RemoteModel.a2540.rawValue
         mic.remoteChanged(RemoteIdentity(product: product, identifier: "fixture"))
+        mic.preloadDictation()
         mic.edge(down: true, destination: .dictation, product: product)
         hold.emit(.requested)
         for frame in frames { hold.emit(.dictationFrame(frame, level: 0.5)) }
