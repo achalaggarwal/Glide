@@ -4,9 +4,9 @@ Use your Siri Remote as a mouse, shortcut controller and dictation microphone fo
 
 ## Download for macOS
 
-**[Download Glide 0.6.0 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.6.0/Glide-0.6.0-macOS.zip)** · [Install with Homebrew](#homebrew)
+**[Download Glide 0.6.1 for macOS](https://github.com/achalaggarwal/Glide/releases/download/v0.6.1/Glide-0.6.1-macOS.zip)** · [Install with Homebrew](#homebrew)
 
-**Glide 0.6.0 (build 21)** includes offline English [dictation](#local-dictation). Under **Microphone → Hold Siri**, choose **Transcribe** for text or **Raw Audio** for the virtual microphone.
+**Glide 0.6.1 (build 22)** includes offline English [dictation](#local-dictation). Under **Microphone → Hold Siri**, choose **Transcribe** for text or **Raw Audio** for the virtual microphone.
 
 Glide runs on Apple silicon and Intel Macs with macOS 14 or later. The fourth-generation Siri Remote (A3592) requires Apple silicon and macOS 27.2.1 or later.
 
@@ -16,9 +16,9 @@ Glide runs on Apple silicon and Intel Macs with macOS 14 or later. The fourth-ge
 
 **Updating an existing microphone installation?** Quit Glide, open the new app and choose **Microphone → Quit & Update…**. After Installer finishes, reopen **Glide** from Applications. The helper accepts only the app packaged with it, even when two copies show the same version.
 
-The app is ad hoc signed. The optional installer is unsigned. Neither is notarized by Apple. macOS may block Glide on first launch. Review [Apple’s guidance on opening downloaded apps](https://support.apple.com/en-us/102445) and only open software you trust.
+Born West Inc signed Glide and its optional microphone installers with Developer ID. Apple notarized this release. When you upgrade from an older build, macOS may ask you to grant Accessibility access again.
 
-[Release notes](https://github.com/achalaggarwal/Glide/releases/tag/v0.6.0) · [App SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.6.0/Glide-0.6.0-macOS.zip.sha256) · [Source ZIP](https://github.com/achalaggarwal/Glide/releases/download/v0.6.0/Glide-0.6.0-source.zip) · [Source SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.6.0/Glide-0.6.0-source.zip.sha256)
+[Release notes](https://github.com/achalaggarwal/Glide/releases/tag/v0.6.1) · [App SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.6.1/Glide-0.6.1-macOS.zip.sha256) · [Source ZIP](https://github.com/achalaggarwal/Glide/releases/download/v0.6.1/Glide-0.6.1-source.zip) · [Source SHA-256](https://github.com/achalaggarwal/Glide/releases/download/v0.6.1/Glide-0.6.1-source.zip.sha256)
 
 ### Homebrew
 
@@ -67,7 +67,7 @@ Glide works with one remote at a time and targets macOS 14 or later. For either 
 
 ## Local dictation
 
-Glide 0.6.0 bundles [TinyASR](#contributing-and-credits), Telegram’s speech model and the Silero voice activity detector for both Apple silicon and Intel. Glide loads the models in the background at launch. Dictation runs offline and starts listening only when you hold Siri.
+Glide bundles [TinyASR](#contributing-and-credits), Telegram’s speech model and the Silero voice activity detector for both Apple silicon and Intel. Glide loads the models in the background at launch. Dictation runs offline and starts listening only when you hold Siri.
 
 1. Install the matching [audio helper](#microphone-setup), allow Accessibility and connect your remote.
 2. Choose **Microphone → Hold Siri → Transcribe** and confirm for that model. Glide opens **Transcriptions**, pauses your saved Siri shortcut and mutes the virtual input.
@@ -100,9 +100,9 @@ Glide now tries Opus audio on the A1962, A2540 and A2854. Microphone support on 
 | --- | --- |
 | **Off** | Only your saved shortcut runs. |
 | **Raw Audio** | Your shortcut runs and the remote sends audio to **Glide Microphone**. Select that input in the receiving app. |
-| **Transcribe** | [TinyASR](#local-dictation) transcribes locally and pauses your shortcut. Included in the standard 0.6.0 build. |
+| **Transcribe** | [TinyASR](#local-dictation) transcribes locally and pauses your shortcut. |
 
-In 0.6.0, Glide warns before enabling audio for a new model. Guarded Bluetooth reload is on by default for all five models and can interrupt connected devices. Previously enabled models keep their setting. Switching between virtual input and dictation preserves it. If you switch reload off, it stays off even after you disable and re-enable audio.
+Glide warns before enabling audio for a new model. Guarded Bluetooth reload is on by default for all five models and can interrupt connected devices. Previously enabled models keep their setting. Switching between virtual input and dictation preserves it. If you switch reload off, it stays off even after you disable and re-enable audio.
 
 With reload enabled, Glide can [retry capture once](Microphone/README.md#installation-and-controls) on A2540, A2854 and A3592 if no audio frames arrive within about 1.5 seconds after the helper is ready. Keep holding Siri to allow the retry. Releasing Siri cancels it. Meter tests never retry.
 
@@ -130,7 +130,7 @@ An earlier Intel test on macOS 26.7.3 reported **Bluetooth Profile Required**. G
 
 ## Build from source
 
-To build 0.6.0 from this checkout, install Xcode with Swift 5.10 or later and stable Rust through [rustup](https://rustup.rs/). Run these commands from the project directory.
+To build Glide from this checkout, install Xcode with Swift 5.10 or later and stable Rust through [rustup](https://rustup.rs/). Run these commands from the project directory.
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin

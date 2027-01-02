@@ -1,6 +1,6 @@
 # Siri Remote microphone
 
-[Glide 0.6.0 (build 21)](https://github.com/achalaggarwal/Glide/releases/download/v0.6.0/Glide-0.6.0-macOS.zip) includes offline English dictation on Apple silicon and Intel. The fourth-generation Siri Remote (A3592) requires Apple silicon and macOS 27.2.1 or later. If you already installed microphone support, [update the helper](#update-or-reinstall) to match the app.
+[Glide 0.6.1 (build 22)](https://github.com/achalaggarwal/Glide/releases/download/v0.6.1/Glide-0.6.1-macOS.zip) includes offline English dictation on Apple silicon and Intel. The fourth-generation Siri Remote (A3592) requires Apple silicon and macOS 27.2.1 or later. If you already installed microphone support, [update the helper](#update-or-reinstall) to match the app.
 
 **Build 20** added experimental microphone access for three more models. Glide looks for first-generation Opus packets on the A1962 and tries the A3592’s Opus format on the A2540 and A2854. All three need live hardware testing in Glide.
 
@@ -18,12 +18,12 @@ All five models share one PacketLogger runtime, helper and virtual microphone. G
 
 **Live capture can interrupt Bluetooth devices.** The microphone starts off. An earlier development build captured A1513 audio and delivered it to a separate Core Audio client. During a later hardware test, the Mac’s Bluetooth service crashed and a reload signal from the previous helper interrupted its recovery. The initial crash remains unexplained.
 
-In 0.6.0, the first audio confirmation for each supported model warns that guarded reload starts enabled. The helper verifies Apple’s running Bluetooth service, checks that it is at least 30 seconds old and refuses a signal with the default termination behavior. It targets that same service instance before capture and after removing the temporary preference. It never retries against a replacement, resets the radio or installs a profile. A successful request cannot guarantee that macOS applied or cleared the setting. Avoid live tests if a Bluetooth interruption would be disruptive.
+The first audio confirmation for each supported model warns that guarded reload starts enabled. The helper verifies Apple’s running Bluetooth service, checks that it is at least 30 seconds old and refuses a signal with the default termination behavior. It targets that same service instance before capture and after removing the temporary preference. It never retries against a replacement, resets the radio or installs a profile. A successful request cannot guarantee that macOS applied or cleared the setting. Avoid live tests if a Bluetooth interruption would be disruptive.
 
 ## Installation and controls
 
 1. If Glide asks for Apple PacketLogger, download [Additional Tools for Xcode](https://developer.apple.com/download/all/?q=Additional%20Tools%20for%20Xcode) from Apple and open the disk image. Keep it mounted through installation. You can also put PacketLogger.app in Applications. Glide includes no Apple software. Setup never downloads or installs a logging profile.
-2. Choose **Quit & Install…** or **Quit & Update…**. Glide opens the bundled package in macOS Installer and quits. Administrator approval installs the matching Glide app in Applications, an on-demand helper, a virtual audio driver and a private copy of the verified PacketLogger runtime from your Mac. The package is unsigned and the app is ad hoc signed. Neither is notarized. Only install software you trust.
+2. Choose **Quit & Install…** or **Quit & Update…**. Glide opens the bundled package in macOS Installer and quits. Administrator approval installs the matching Glide app in Applications, an on-demand helper, a virtual audio driver and a private copy of the verified PacketLogger runtime from your Mac. Born West Inc signed the app and installer with Developer ID. Apple notarized both.
 3. Reopen **Glide** from Applications. Setup checks that the helper accepts this build over XPC and that Core Audio sees the virtual input. If prompted, finish calls and recordings before choosing **Restart Audio**. Playback, calls and recordings across the Mac will briefly stop. Glide checks for the input again automatically. Choose **Later** to defer, then return to **Microphone → Restart Audio…** or wait for a normal Mac restart.
 4. Choose **Pair… → Find Remote** if needed. Hold **Back + Volume Up** (clickpad models) or **Menu + Volume Up** (first generation) near the Mac for five seconds and choose **Connect**. Accept the macOS pairing request for your remote.
 5. Open **Microphone → Hold Siri** directly or follow the **Microphone** link in the Siri button editor. Choose **Off** for your saved shortcut alone or **Raw Audio** to also send audio to **Glide Microphone**. Select that input in the receiving app. Glide leaves the default input and output unchanged. If the input is missing, use **Check Again** after your next normal startup.
@@ -60,7 +60,7 @@ Only confirming **Restart Audio** requests a Core Audio restart. The helper perm
 
 ## Update or reinstall
 
-Quit the previous Glide process, open the new app and choose **Microphone → Quit & Update…**. The 0.6.0 installer waits for launchd to remove the old registration before registering the new helper. Reopen Glide from Applications after installation finishes. The downloaded app and the installed app have different signatures, even when their version numbers match. Updates can reuse Glide’s verified private PacketLogger copy.
+Quit the previous Glide process, open the new app and choose **Microphone → Quit & Update…**. The installer waits for launchd to remove the old registration before registering the new helper. Reopen Glide from Applications after installation finishes. The downloaded app and the installed app have different signatures, even when their version numbers match. Updates can reuse Glide’s verified private PacketLogger copy.
 
 For a repair, select **Microphone → Manage Microphone → Quit & Reinstall…** in Applications. Glide uses the matching package in `/Library/Application Support/Glide/Microphone`. It contains Glide components and no Apple software. If this package is missing or damaged, open the downloaded Glide app and run setup again.
 

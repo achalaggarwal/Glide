@@ -141,7 +141,6 @@ details .body{padding:0 0 23px;line-height:1.65}
 .setup .pill{width:max-content;max-width:100%;font-size:1rem;padding:14px 22px;min-height:50px;margin-top:20px}
 .setup p,.steps p{max-width:53ch}
 .version{display:inline-flex;align-items:center;font-size:.94rem;font-weight:590;margin-top:24px;gap:6px}
-.install-options .warning{margin-top:18px;font-size:.95rem}
 .install-options p a,.tour p a{display:inline-block;max-width:100%}
 .version:hover{text-decoration:underline}
 .version .icon{width:1em;height:1em}
@@ -331,7 +330,7 @@ tbody td:last-child{padding-right:0}
         <h1>Control your Mac<br>with a Siri Remote.</h1>
         <p>Move the pointer, set shortcuts for each app and hold Siri to <a href="#dictation">dictate offline</a>.</p>
         <div class="actions">
-          <a class="pill primary" href="https://github.com/achalaggarwal/Glide/releases/download/v0.6.0/Glide-0.6.0-macOS.zip"><svg class="apple" aria-hidden="true"><use href="#apple"/></svg>Download 0.6.0</a>
+          <a class="pill primary" href="https://github.com/achalaggarwal/Glide/releases/download/v0.6.1/Glide-0.6.1-macOS.zip"><svg class="apple" aria-hidden="true"><use href="#apple"/></svg>Download 0.6.1</a>
           <a class="pill soft" href="#homebrew"><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg>Homebrew</a>
         </div>
         <p class="requirements">Free and open source <span aria-hidden="true">·</span> macOS 14 or later</p>
@@ -404,7 +403,7 @@ tbody td:last-child{padding-right:0}
         <div class="body">
           <p>Press the ring to send arrow keys. Back opens a context menu, TV shows Mission Control and Siri opens Spotlight. Click a control in Glide to change it.</p>
           <p>Give a press and a hold different actions, set the hold delay and enable repeat for supported actions.</p>
-          <p>Record a keyboard shortcut or pick the keys and left or right modifiers yourself. Glide 0.6.0 adds eight presets, including App Exposé, Switch apps and Lock screen.</p>
+          <p>Record a keyboard shortcut or pick the keys and left or right modifiers yourself. Choose from eight presets, including App Exposé, Switch apps and Lock screen.</p>
           <p>Assign mouse clicks, playback, volume or brightness. You can also insert text, open apps, files or URLs, run Apple Shortcuts or shell commands, and toggle pointer and scroll modes.</p>
         </div>
       </details>
@@ -441,14 +440,14 @@ tbody td:last-child{padding-right:0}
   <section class="setup" id="install" aria-labelledby="install-title">
     <div class="wrap" id="homebrew">
       <div class="install-options">
-        <h2 id="install-title">Install Glide 0.6.0</h2>
+        <h2 id="install-title">Install Glide 0.6.1</h2>
         <div class="switch" role="group" aria-label="Installation method">
           <button data-method="download" aria-pressed="true" aria-controls="mac-download"><svg class="icon" aria-hidden="true"><use href="#download"/></svg>Download</button>
           <button data-method="brew" aria-pressed="false" aria-controls="brew-panel"><svg class="icon" aria-hidden="true"><use href="#terminal"/></svg>Homebrew</button>
         </div>
         <div id="mac-download">
           <p>Unzip the download and move <b>Glide.app</b> to Applications. Open Glide and choose <b>Use Controls Only</b> or <a href="#mic-setup">set up the microphone</a>.</p>
-          <a class="pill primary" href="https://github.com/achalaggarwal/Glide/releases/download/v0.6.0/Glide-0.6.0-macOS.zip"><svg class="apple" aria-hidden="true"><use href="#apple"/></svg>Download for Mac</a>
+          <a class="pill primary" href="https://github.com/achalaggarwal/Glide/releases/download/v0.6.1/Glide-0.6.1-macOS.zip"><svg class="apple" aria-hidden="true"><use href="#apple"/></svg>Download for Mac</a>
         </div>
         <div id="brew-panel">
           <p>Run these commands in Terminal with <a href="https://brew.sh/">Homebrew</a> installed. If you installed Glide manually, quit it and move the old app out of Applications first.</p>
@@ -459,8 +458,7 @@ tbody td:last-child{padding-right:0}
           </div>
           <p>Open Glide from Applications. Choose <b>Use Controls Only</b> or <a href="#mic-setup">set up the microphone</a>.</p>
         </div>
-        <p class="warning">If macOS blocks Glide, <a href="#opening">review the security warning</a>.</p>
-        <a class="version" href="https://github.com/achalaggarwal/Glide/releases/tag/v0.6.0">Release notes for 0.6.0 · Build 21 <svg class="icon" aria-hidden="true"><use href="#out"/></svg></a>
+        <a class="version" href="https://github.com/achalaggarwal/Glide/releases/tag/v0.6.1">Release notes for 0.6.1 · Build 22 <svg class="icon" aria-hidden="true"><use href="#out"/></svg></a>
       </div>
       <ol class="steps">
         <li><h3>Find your remote</h3><p>Choose <b>Pair… → Find Remote</b> and allow Bluetooth access. If Apple TV keeps reconnecting, temporarily unplug it and use the pairing walkthrough in Glide.</p></li>
@@ -502,13 +500,13 @@ tbody td:last-child{padding-right:0}
             <li>If the input is missing, choose <b>Restart Audio</b> when it’s safe to interrupt playback, calls and recordings. You can also wait for your next Mac restart.</li>
           </ol>
           <p>To send audio to another app, select <b>Glide Microphone</b> in that app. In Glide, choose <b>Hold Siri → Raw Audio</b>. Hold Siri for up to a minute and release to mute.</p>
-          <p>The microphone is experimental and off by default. System-wide Bluetooth diagnostics can expose other Bluetooth traffic to PacketLogger and interrupt devices. Glide 0.6.0 enables guarded Bluetooth reload when you first approve audio for a new model. Previously enabled models keep their setting.</p>
+          <p>The microphone is experimental and off by default. System-wide Bluetooth diagnostics can expose other Bluetooth traffic to PacketLogger and interrupt devices. Glide enables guarded Bluetooth reload when you first approve audio for a new model. Previously enabled models keep their setting.</p>
           <p>Try <b>Test…</b> first. It never reloads Bluetooth settings. For an A1962, disconnect other first-generation remotes. If you see <b>No PacketLogger output</b>, choose <b>Stop Test</b>, then <b>Test with Reload…</b> when a Bluetooth interruption is safe. This covers one hold.</p>
           <p>Choose <b>Stop Test</b> to resume normal use. If only the reload test worked, check <b>Reload Bluetooth settings on hold</b> for that model. See the <a href="https://github.com/achalaggarwal/Glide/blob/main/Microphone/README.md">microphone guide</a> for limitations and removal.</p>
         </div>
       </details>
       <details id="dictation-setup">
-        <summary>How do I dictate with Glide 0.6.0?</summary>
+        <summary>How do I dictate with Glide?</summary>
         <div class="body">
           <ol>
             <li><a href="#mic-setup">Install the microphone components</a>, allow Accessibility and connect your remote.</li>
@@ -521,8 +519,8 @@ tbody td:last-child{padding-right:0}
         </div>
       </details>
       <details id="opening">
-        <summary>Why does macOS show a warning?</summary>
-        <div class="body"><p>Glide is ad hoc signed, and the optional microphone installer is unsigned. Neither is notarized by Apple. Review <a href="https://support.apple.com/en-us/102445">Apple’s guidance on opening downloaded apps</a> and only open software you trust.</p></div>
+        <summary>Is Glide signed and notarized?</summary>
+        <div class="body"><p>Born West Inc signed Glide and its optional microphone installers with Developer ID. Apple notarized this release. When you upgrade from an older build, macOS may ask you to grant Accessibility access again.</p></div>
       </details>
       <details id="updates">
         <summary>How do I update Glide?</summary>
