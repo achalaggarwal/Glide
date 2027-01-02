@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import GlideCore
@@ -144,6 +145,7 @@ final class SiriMicrophone: ObservableObject {
     var onStreamLost: () -> Void = {}
     var onRelease: () -> Void = {}
     var onCleanupFailure: () -> Void = {}
+    var onCleanupFinished: (() -> Void)?
     private let makeHold: (RemoteIdentity) -> MicrophoneHold
     private var current: MicrophoneHold?
     private var currentDestination: MicrophoneDestination?
@@ -264,6 +266,7 @@ final class SiriMicrophone: ObservableObject {
             if case .cleanup(let ok) = event {
                 guard self.pendingCleanup == press else { return }
                 self.pendingCleanup = nil
+                defer { self.onCleanupFinished?() }
                 if ok == true {
                     if case .detaching(let until) = self.retry {
                         guard let hold, self.current === hold, hold.retryStillValid, self.selected == selected,
@@ -421,21 +424,32 @@ final class SiriMicrophone: ObservableObject {
         }
         onTranscription(text)
         guard dictation === press else { return }
-        let sent = press.target?.insert(text, trailingSpace: press.settings.trailingSpace) == true
-        Self.log.info("Transcription complete, paste sent: \(sent, privacy: .public)")
-        endDictation()
-        status = sent ? .idle : .failed("Paste unavailable")
+        let finish: (Bool) -> Void = { [weak self, weak press] sent in
+            guard let self, let press, self.dictation === press else { return }
+            Self.log.info("Transcription complete, paste sent: \(sent, privacy: .public)")
+            self.endDictation()
+            self.status = sent ? .idle : .failed("Paste unavailable")
+        }
+        guard let target = press.target else { finish(false); return }
+        target.insert(text, trailingSpace: press.settings.trailingSpace, active: { [weak self, weak press] in
+            guard let press, press.target != nil else { return false }
+            return self?.dictation === press
+        }, completion: finish)
     }
 
     func cancelDictation() {
         // Returning to the original app must never restore a cancelled Paste.
         // The user can still retrieve the completed hold in Transcriptions.
+        let target = dictation?.target
         dictation?.target = nil
         if dictation != nil { cancelRetry() }
+        target?.cancel()
     }
 
     private func endDictation() {
+        let target = dictation?.target
         dictation = nil
+        target?.cancel()
         if isDictating { isDictating = false }
         if !liveTranscript.isEmpty { liveTranscript = "" }
     }
@@ -595,7 +609,12 @@ final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
     }
 
     func start(_ destination: MicrophoneDestination, reloadBluetooth: Bool, event: @escaping (MicrophoneEvent) -> Void) {
-        report = event
+        // AppKit can run only its modal loop during Quit. Deliver every
+        // event in the same order there as on the serial speech queue, so
+        // cleanup cannot overtake the last audio frame, release or failure.
+        report = { value in
+            RunLoop.main.perform(inModes: [.common, .modalPanel]) { event(value) }
+        }
         connection.remoteObjectInterface = NSXPCInterface(with: MicrophoneRequest.self)
         connection.exportedInterface = NSXPCInterface(with: MicrophoneEvents.self)
         connection.exportedObject = self
@@ -704,7 +723,7 @@ final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
             guard self.active else { return }
             self.updateWaiting(self.inputRequestDeclined ? "Mic input request declined" : "No Bluetooth audio")
             self.lastFrame = ProcessInfo.processInfo.systemUptime
-            DispatchQueue.main.async { self.report?(.requested) }
+            self.report?(.requested)
         }
     }
 
@@ -726,9 +745,7 @@ final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
     private func updateWaiting(_ message: String) {
         guard waiting != message else { return }
         waiting = message
-        if isMeter {
-            DispatchQueue.main.async { [weak self] in self?.report?(.pending(message)) }
-        }
+        if isMeter { report?(.pending(message)) }
     }
 
     func speech(_ frame: Data) {
@@ -746,7 +763,7 @@ final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
             if !self.live { SiriMicrophone.log.info("First decoded frame") }
             if self.live && event == .live { return }
             self.live = true
-            DispatchQueue.main.async { [weak self] in self?.report?(event) }
+            self.report?(event)
         }
     }
 
@@ -763,7 +780,7 @@ final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
     private func finish(_ event: MicrophoneEvent) {
         guard active else { return }
         stop()
-        DispatchQueue.main.async { self.report?(event) }
+        report?(event)
     }
 
     func stop() { _ = stop(waitingOnly: false) }
@@ -796,8 +813,10 @@ final class RemoteVoiceHold: NSObject, MicrophoneHold, MicrophoneEvents {
                 helper.end { receipt.finish($0) }
             } completion: { success in
                 if sent && success == true { SiriMicrophone.log.info("Helper confirmed cleanup") }
-                DispatchQueue.main.async { report?(.cleanup(success)) }
                 connection.invalidate()
+                // A fast helper can reply while this queue is still closing
+                // HID or HAL. Publish completion only after both have finished.
+                Self.queue.async { report?(.cleanup(success)) }
             }
             if self.started && self.device != nil { _ = self.stream(false) }
             if let device = self.device { IOHIDDeviceClose(device, 0) }

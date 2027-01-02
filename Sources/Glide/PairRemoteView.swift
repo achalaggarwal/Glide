@@ -51,6 +51,7 @@ struct PairRemoteView: View {
             if guide == nil { dismiss() }
             else { pairing.stop() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .glideWillSuspend)) { _ in pairing.stop() }
         .onDisappear {
             pairing.stop()
             model.editing = false

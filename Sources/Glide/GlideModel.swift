@@ -1,6 +1,10 @@
 import AppKit
 import GlideCore
 
+extension Notification.Name {
+    static let glideWillSuspend = Notification.Name("local.glide.remote.willSuspend")
+}
+
 final class RemoteActivity: ObservableObject {
     @Published var held: Set<Control> = []
     @Published var contact: CGPoint?
@@ -123,7 +127,7 @@ final class GlideModel: ObservableObject {
             cancel()
         }
     }
-    var windowVisible = false {
+    @Published var windowVisible = false {
         didSet {
             if !windowVisible {
                 endMicrophoneTest()
@@ -134,7 +138,11 @@ final class GlideModel: ObservableObject {
         }
     }
     let activity = RemoteActivity()
-    private var suspended = false
+    enum Suspension { case sleep, inactiveSession, quitting }
+    @Published private var suspensions: Set<Suspension> = []
+    var suspended: Bool { !suspensions.isEmpty }
+    var quitting: Bool { suspensions.contains(.quitting) }
+    var settingsActive: Bool { windowVisible && !suspended }
     private var seenRemote = false
     private let settingsURL: URL
     private var canSave = false
@@ -249,14 +257,17 @@ final class GlideModel: ObservableObject {
         }
     }
 
-    func suspend() {
-        suspended = true
+    func suspend(_ reason: Suspension = .sleep) {
+        guard !quitting, suspensions.insert(reason).inserted else { return }
+        ClipboardWriter.shared.cancel()
+        NotificationCenter.default.post(name: .glideWillSuspend, object: nil)
         endMicrophoneTest()
         stop()
     }
 
-    func resume() {
-        suspended = false
+    func resume(_ reason: Suspension = .sleep) {
+        // Wake and session activation can arrive in either order.
+        guard !quitting, suspensions.remove(reason) != nil, !suspended else { return }
         restart()
     }
 

@@ -13,6 +13,7 @@ final class MacOutput {
     private var held: [Action: Int] = [:]
     private var modifiers: CGEventFlags = []
     private var clicks: [MouseButton: Click] = [:]
+    private var lastMousePoint: CGPoint?
     private var motion = Fractions()
     private var scrolling = Fractions()
 
@@ -58,6 +59,7 @@ final class MacOutput {
             send(action, down: false)
         }
         clicks.removeAll()
+        lastMousePoint = nil
         motion = Fractions()
         scrolling = Fractions()
     }
@@ -154,7 +156,17 @@ final class MacOutput {
     }
 
     private func mouse(_ button: MouseButton, down: Bool) {
-        guard let point = cursor() else { return }
+        // A cursor query can fail during sleep or logout. Only release a
+        // button we pressed, at the last posted position if necessary.
+        guard down || clicks[button] != nil else { return }
+        let spec = button.quartz
+        let type = down ? spec.down : spec.up
+        guard let point = cursor() ?? (down ? nil : lastMousePoint),
+              let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point,
+                                  mouseButton: spec.button) else {
+            if down { clicks[button] = nil }
+            return
+        }
         if down {
             let now = ProcessInfo.processInfo.systemUptime
             let interval = NSEvent.doubleClickInterval
@@ -165,10 +177,7 @@ final class MacOutput {
             }
             clicks[button] = Click(point: point, time: now, count: count)
         }
-        let spec = button.quartz
-        let type = down ? spec.down : spec.up
-        guard let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point,
-                                  mouseButton: spec.button) else { return }
+        lastMousePoint = point
         event.setIntegerValueField(.mouseEventClickState, value: clicks[button]?.count ?? 1)
         event.flags = modifiers
         post(event)
@@ -179,10 +188,11 @@ final class MacOutput {
         // Keep both ends in Quartz's global coordinate system. Displays can
         // extend above or to the left of the primary display.
         let target = CGPoint(x: point.x + Double(delta.x), y: point.y + Double(delta.y))
-        let drag = [MouseButton.left, .right, .middle].first { held[.mouse($0)] != nil }
+        let drag = [MouseButton.left, .right, .middle].first { held[.mouse($0)] != nil && clicks[$0] != nil }
         let event = CGEvent(mouseEventSource: source, mouseType: drag?.quartz.drag ?? .mouseMoved,
                             mouseCursorPosition: target, mouseButton: drag?.quartz.button ?? .left)
         guard let event else { return }
+        lastMousePoint = target
         event.setIntegerValueField(.mouseEventDeltaX, value: Int64(delta.x))
         event.setIntegerValueField(.mouseEventDeltaY, value: Int64(delta.y))
         if let drag { event.setIntegerValueField(.mouseEventClickState, value: clicks[drag]?.count ?? 1) }

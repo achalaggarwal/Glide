@@ -108,9 +108,9 @@ struct MeterDiagnostics {
     }()
 }
 
-/// Closing the pipe lets the child remove its preference and reload Bluetooth.
-/// During setup we must close immediately. Once a guarded reload has a reader,
-/// let that reader detach first. Never depend on the capture queue for expiry.
+/// Closing the pipe lets the child remove its preference and optionally reload Bluetooth.
+/// Close immediately during setup. Once PacketLogger starts, let it detach
+/// first. Never depend on the capture queue for expiry.
 final class DiagnosticsLifetime {
     let pipe = Pipe()
     private enum State { case setup, reading, stopping, closed, timedOut }
@@ -167,26 +167,23 @@ final class MeterWindow {
     static let argument = "--meter-window"
     static let reloadArgument = "--meter-window-reload"
     private let task = Process()
-    private let lifetime: DiagnosticsLifetime
+    // Even without a service reload, cleanup must account for PacketLogger's exit.
+    let readerLifetime: DiagnosticsLifetime
     private let reloadBluetooth: Bool
     private let status = Pipe()
     private var running = false
 
     init(lifetime: DiagnosticsLifetime, reloadBluetooth: Bool) {
-        self.lifetime = lifetime
+        self.readerLifetime = lifetime
         self.reloadBluetooth = reloadBluetooth
     }
-
-    // Whichever remote requested the reload, detach PacketLogger before the
-    // diagnostics child switches off tracing on the same Bluetooth service.
-    var readerLifetime: DiagnosticsLifetime? { reloadBluetooth ? lifetime : nil }
 
     func start(onEnd: @escaping (String) -> Void) -> String? {
         task.executableURL = URL(fileURLWithPath: MicrophoneIPC.directory + "/GlideMicHelper")
         task.arguments = [reloadBluetooth ? Self.reloadArgument : Self.argument]
         task.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C"]
         task.currentDirectoryURL = URL(fileURLWithPath: "/")
-        task.standardInput = lifetime.pipe
+        task.standardInput = readerLifetime.pipe
         task.standardOutput = status
         task.standardError = FileHandle.nullDevice
         task.terminationHandler = { process in
@@ -210,10 +207,10 @@ final class MeterWindow {
     func stop() -> Bool {
         guard running else { return true }
         running = false
-        lifetime.cancel()
+        readerLifetime.cancel()
         // Serialize cleanup before accepting another Siri press.
         task.waitUntilExit()
-        if !lifetime.closedCleanly {
+        if !readerLifetime.closedCleanly {
             Logger(subsystem: MicrophoneIPC.service, category: "Meter").error("PacketLogger exit timed out before Bluetooth cleanup")
             return false
         }

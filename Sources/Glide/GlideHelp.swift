@@ -5,11 +5,6 @@ struct GlideHelp: View {
     static let missionControlPath = "/System/Applications/Mission Control.app"
     @State private var copied = false
 
-    static func copyMissionControlPath(to board: NSPasteboard) -> Bool {
-        board.clearContents()
-        return board.setString(missionControlPath, forType: .string)
-    }
-
     // Keep the reference available while a button's assignment sheet is open.
     @MainActor
     static func makePanel(beside settings: NSWindow) -> NSPanel {
@@ -62,7 +57,7 @@ struct GlideHelp: View {
                                 .textSelection(.enabled)
                             Spacer(minLength: 0)
                             Button(copied ? "Copied" : "Copy") {
-                                copied = Self.copyMissionControlPath(to: .general)
+                                ClipboardWriter.shared.write(Self.missionControlPath) { copied = $0 }
                             }
                             .controlSize(.small)
                             .accessibilityLabel(copied ? "Path copied" : "Copy Mission Control path")

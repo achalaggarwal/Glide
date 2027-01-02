@@ -71,5 +71,11 @@ final class MicrophoneLaunchTests: XCTestCase {
         XCTAssertEqual(waits, 24)
         let cancelled = await AudioRestart.waitForInput(available: { false }, delay: { throw CancellationError() })
         XCTAssertFalse(cancelled)
+        var active = true
+        var probes = 0
+        let suspended = await AudioRestart.waitForInput(available: { probes += 1; return false },
+                                                       active: { active }, delay: { active = false })
+        XCTAssertFalse(suspended)
+        XCTAssertEqual(probes, 1)
     }
 }

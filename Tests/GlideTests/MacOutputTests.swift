@@ -125,6 +125,32 @@ final class MacOutputTests: XCTestCase {
         XCTAssertEqual(events.map(\.location), [CGPoint(x: -500, y: -60), position, position, CGPoint(x: -1, y: -83)])
     }
 
+    func testReleaseAllEndsDragOnceWhenCursorBecomesUnavailable() {
+        var cursor: CGPoint? = CGPoint(x: 80, y: 90)
+        let output = MacOutput(cursor: { cursor }, post: { [unowned self] in events.append($0) })
+        output.begin(.mouse(.right))
+        output.move(dx: -20, dy: 12)
+        cursor = nil
+        output.releaseAll()
+        output.releaseAll()
+        output.end(.mouse(.right))
+        XCTAssertEqual(events.map(\.type), [.rightMouseDown, .rightMouseDragged, .rightMouseUp])
+        XCTAssertEqual(events.last?.location, CGPoint(x: 60, y: 102))
+    }
+
+    func testFailedPressCannotDragOrReleaseAnEarlierClick() {
+        var cursor: CGPoint? = .zero
+        let output = MacOutput(cursor: { cursor }, post: { [unowned self] in events.append($0) })
+        output.begin(.mouse(.left))
+        output.end(.mouse(.left))
+        cursor = nil
+        output.begin(.mouse(.left))
+        cursor = .zero
+        output.move(dx: 1, dy: 2)
+        output.releaseAll()
+        XCTAssertEqual(events.map(\.type), [.leftMouseDown, .leftMouseUp, .mouseMoved])
+    }
+
     func testDoubleClickAndClickAfterMoving() {
         for _ in 0..<2 {
             output.begin(.mouse(.left))

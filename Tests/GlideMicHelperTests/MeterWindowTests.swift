@@ -124,27 +124,36 @@ final class MeterWindowTests: XCTestCase {
         XCTAssertTrue(events.isEmpty)
     }
 
-    func testReloadWaitsForReaderExitOnReleaseOrDisconnect() throws {
+    func testReleaseOrDisconnectWaitsForReaderExitWithAndWithoutReload() throws {
+        try checkDiagnosticsCleanup(reloadBluetooth: false)
+        events = []
+        try checkDiagnosticsCleanup(reloadBluetooth: true)
+    }
+
+    private func checkDiagnosticsCleanup(reloadBluetooth: Bool) throws {
         let client = MicrophoneClient(uid: 501) { 501 }
         XCTAssertTrue(client.claim(.hold))
         let lifetime = try XCTUnwrap(client.beginDiagnostics())
+        let capture = MeterWindow(lifetime: lifetime, reloadBluetooth: reloadBluetooth)
         let descriptor = lifetime.pipe.fileHandleForReading.fileDescriptor
         let deadline = DispatchTime.now() + 1
-        let result = window.run(pin: { self.target }) {
-            XCTAssertTrue(lifetime.beginReading())
+        let result = window.run(pin: reloadBluetooth ? { self.target } : nil) {
+            XCTAssertTrue(capture.readerLifetime.beginReading())
             client.close()
             client.close()
             XCTAssertFalse(client.authorized)
             XCTAssertFalse(lifetime.closedCleanly)
             XCTAssertTrue(MeterWindow.mayActivate(descriptor: descriptor, deadline: deadline))
             events.append("reader exited")
-            lifetime.readerExited()
+            capture.readerLifetime.readerExited()
             lifetime.cancel()
             return MeterWindow.waitForEnd(descriptor: descriptor, deadline: deadline)
         }
         XCTAssertEqual(result, .ready)
         XCTAssertTrue(lifetime.closedCleanly)
-        XCTAssertEqual(events, ["set", "reload", "reader exited", "remove", "reload"])
+        XCTAssertEqual(events, reloadBluetooth ? ["set", "reload", "reader exited", "remove", "reload"]
+                                               : ["set", "reader exited", "remove"])
+        XCTAssertTrue(settings.isEmpty)
     }
 
     func testUnexpectedReaderExitOrFailedLaunchClosesPipeImmediately() {

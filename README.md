@@ -222,6 +222,7 @@ In **Pointer** mode, enable **Tap to click** for a light one-finger tap. A physi
 | Remote in use | Quit other apps that control the remote. If the Apple TV keeps reclaiming it, temporarily power off the Apple TV and pair again. |
 | Buttons highlight in Test but do nothing | Leave **Test**, check Accessibility, then confirm the active app’s mappings. |
 | Buttons work but the pointer stays still | Check the mode and try **Reconnect Trackpad**. Use the **Test** grid to check for finger movement. |
+| Paste unavailable | Look in **Transcriptions** for the saved text. Glide stops waiting after one second and never retries a paste. If Copy or Paste also hangs in other apps, check the macOS clipboard service (`pboard`). |
 | No battery percentage | Glide hides the indicator when macOS supplies no reliable reading. A bolt indicates charging. |
 
 ## Private macOS interfaces

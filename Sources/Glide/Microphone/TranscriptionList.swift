@@ -59,12 +59,9 @@ struct TranscriptionList: View {
     }
 
     private func copy(_ entry: TranscriptionHistory.Entry) {
-        if Self.copy(entry, to: .general) { copied = entry.id }
-        else { copyFailed = true }
-    }
-
-    static func copy(_ entry: TranscriptionHistory.Entry, to board: NSPasteboard) -> Bool {
-        board.clearContents()
-        return board.setString(entry.text, forType: .string)
+        ClipboardWriter.shared.write(entry.text) { success in
+            if success { copied = entry.id }
+            else { copyFailed = true }
+        }
     }
 }

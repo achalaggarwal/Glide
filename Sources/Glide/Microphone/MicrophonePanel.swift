@@ -107,7 +107,7 @@ struct MicrophonePanel: View {
     private var routeAvailable: Bool { model.dictating ? setup.canTest : setup.available }
     private var testing: Bool { model.mode == .testMicrophone }
     private var ready: Bool {
-        model.remoteModel != nil && !model.paused && model.hidError == nil && model.windowVisible
+        model.remoteModel != nil && !model.paused && model.hidError == nil && model.settingsActive
     }
 
     private var canManage: Bool {
@@ -163,15 +163,15 @@ struct MicrophonePanel: View {
         .onChange(of: model.remoteModel) { _, _ in
             if confirmation != .restart && confirmation != .uninstall { confirmation = nil }
         }
-        .task(id: model.windowVisible ? setup.id : nil) {
+        .task(id: model.settingsActive ? setup.id : nil) {
             // A matching launch daemon plist does not establish a live service.
             // Ignore replies from a previous refresh or a now-active hold.
             let id = setup.id
-            guard model.windowVisible, setup.installed, setup.matches, canManage else { return }
+            guard model.settingsActive, setup.installed, setup.matches, canManage else { return }
             let reachable: Bool = await withCheckedContinuation { continuation in
                 MicrophoneAccess.probe { continuation.resume(returning: $0) }
             }
-            guard !Task.isCancelled, setup.id == id, model.windowVisible, canManage else { return }
+            guard !Task.isCancelled, setup.id == id, model.settingsActive, canManage else { return }
             setup.helperUnavailable = !reachable
             guard reachable else {
                 if confirmation != .uninstall { confirmation = nil }
@@ -183,7 +183,7 @@ struct MicrophonePanel: View {
             guard launch == .resume, setup.step == .waitForInput, !offeredRestart,
                   !TinyASR.available || mode == .rawAudio else { return }
             do { try await Task.sleep(for: .seconds(2)) } catch { return }
-            guard !Task.isCancelled, setup.id == id, model.windowVisible, NSApp.isActive, !offeredRestart,
+            guard !Task.isCancelled, setup.id == id, model.settingsActive, NSApp.isActive, !offeredRestart,
                   confirmation == nil, !restart.busy else { return }
             if GlideAudioOutput.available { refreshSetup(); return }
             if canRestart && !model.dictating {
@@ -191,8 +191,10 @@ struct MicrophonePanel: View {
                 confirmation = .restart
             }
         }
-        .task(id: audioGeneration) {
+        .task(id: model.settingsActive ? audioGeneration : nil) {
+            guard model.settingsActive else { return }
             for await _ in GlideAudioOutput.deviceChanges() {
+                guard !Task.isCancelled, model.settingsActive else { return }
                 if setup.driver != GlideAudioOutput.available { refreshSetup() }
             }
         }
@@ -311,6 +313,7 @@ struct MicrophonePanel: View {
     }
 
     private func refreshSetup() {
+        guard model.settingsActive else { return }
         setup = MicrophoneSetup()
         if !setup.canTest { model.endMicrophoneTest() }
         if setup.available {
@@ -445,21 +448,25 @@ struct MicrophonePanel: View {
 
     private func restartIfNeeded() {
         refreshSetup()
-        guard canRestart, model.windowVisible else { return }
+        guard canRestart, model.settingsActive else { return }
         restart = .requesting
         Task { @MainActor in
+            guard model.settingsActive else { restart = .idle; return }
             if !GlideAudioOutput.available {
                 _ = await AudioRestart().request()
             }
             restart = .checking
             audioGeneration += 1
-            _ = await AudioRestart.waitForInput { GlideAudioOutput.available }
+            _ = await AudioRestart.waitForInput(available: { GlideAudioOutput.available },
+                                                active: { model.settingsActive })
+            guard model.settingsActive else { restart = .idle; return }
             refreshSetup()
             if setup.step == .waitForInput { restart = .unavailable }
         }
     }
 
     private func openInstaller(_ action: MicrophoneInstaller.Action) {
+        guard model.settingsActive else { return }
         refreshSetup()
         guard canManage else { return }
         let installer: MicrophoneInstaller?

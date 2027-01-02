@@ -52,7 +52,9 @@ The A1513 uses Speex. For the A1962, Glide looks for the [first-generation Opus 
 
 When you release Siri, Glide mutes and waits for the same helper session to confirm cleanup before starting another capture. **Helper didn’t confirm cleanup** means the reply was lost or timed out. **Check Bluetooth diagnostic settings** means the helper reported a cleanup failure. In either case, Glide pauses capture and turns reload off for that model. Stop testing and check Bluetooth diagnostic preferences.
 
-For every guarded reload, the helper closes the reader and waits for PacketLogger to exit before restoring Bluetooth settings. During normal use with **Reload Bluetooth settings on hold** enabled, a new Siri press during cleanup keeps its usual shortcut timing. The microphone starts once cleanup succeeds, provided you’re still holding Siri on the same remote. Releasing before then cancels the new request.
+On release or app disconnect, the helper stops PacketLogger even when Bluetooth reload is off. It waits up to 300 ms for PacketLogger to exit before restoring the temporary Bluetooth settings. If the wait times out, the helper still attempts to restore the settings and reports cleanup failure.
+
+With **Reload Bluetooth settings on hold** enabled, a new Siri press during cleanup keeps its usual shortcut timing. The microphone starts once cleanup succeeds, provided you’re still holding Siri on the same remote. Releasing before then cancels the new request.
 
 Only confirming **Restart Audio** requests a Core Audio restart. The helper permits one attempt per helper process and refuses it during active capture or Bluetooth diagnostics. The installer and ordinary launches never restart audio automatically.
 

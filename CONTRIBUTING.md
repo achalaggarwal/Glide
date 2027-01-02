@@ -51,6 +51,14 @@ With TextEdit active, open Spotlight using Command-Space. Hold Siri, speak a tes
 
 Verify one **Transcriptions** entry per completed dictation, newest first, including when no editable field is detected, paste is blocked or the app ignores Command-V. Check that entries survive a relaunch, the copy button copies one entry and **Delete…** removes only the selected entry. Keep test text disposable and out of logs.
 
+## Shared services and shutdown
+
+Release only resources Glide owns. Exercise failure paths with private pasteboards, synthetic events, anonymous XPC listeners and test processes. Never stall or restart a shared macOS service to run these checks.
+
+- `ClipboardWriterTests` covers a stalled clipboard, a newer copy and cancellation. Keep clipboard calls off the input loop. Check only the change count, supply text immediately and discard late replies.
+- `QuitTests` and `MicrophoneAccessTests` cover sleep, session switches, idle quit and a pending hold. Release input before AppKit begins its own clipboard cleanup. Allow up to four seconds for both local device teardown and the helper reply. Test the reply in the modal run loop.
+- `PacketLoggerTerminalTests` and `MeterWindowTests` cover reader exit, disconnect and the independent cleanup deadline. Abrupt process death bypasses AppKit. The helper must clean up even when the app cannot send an end request.
+
 ## Local signing
 
 The default ad hoc signature is specific to the build. macOS can ask for Accessibility permission again after a code change. Use the same signing identity, bundle identifier and app location to help macOS recognize successive builds. See [Apple’s code signing requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/).

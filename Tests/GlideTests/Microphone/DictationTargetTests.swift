@@ -3,6 +3,23 @@ import Carbon.HIToolbox
 import XCTest
 @testable import Glide
 
+extension DictationTarget {
+    // Most speech tests use an in-memory synchronous field instead of AppKit.
+    init(isCurrent: @escaping () -> Bool, insert: @escaping (String) -> Bool) {
+        self.init(isCurrent: isCurrent) { text, allowed, complete in
+            complete(allowed() && insert(text))
+        }
+    }
+
+    fileprivate func insertAndWait(_ text: String, trailingSpace: Bool = false) -> Bool {
+        let finished = XCTestExpectation(description: "Insertion completed")
+        var result: Bool?
+        insert(text, trailingSpace: trailingSpace) { result = $0; finished.fulfill() }
+        XCTAssertEqual(XCTWaiter.wait(for: [finished], timeout: 2), .completed)
+        return result == true
+    }
+}
+
 /// Use private pasteboards and collect events without posting to any app.
 final class DictationTargetTests: XCTestCase {
     func testSpotlightOwnsBothPasteEventsWhileAppBehindItStaysActive() throws {
@@ -12,13 +29,13 @@ final class DictationTargetTests: XCTestCase {
         var recipients: [pid_t] = []
         var events: [CGEventType] = []
         let target = try XCTUnwrap(DictationTarget.capture(
-            board: board, allowed: { true }, keyboardOwner: { spotlight }
+            clipboard: ClipboardWriter { board }, allowed: { true }, keyboardOwner: { spotlight }
         ) { event, pid in
             XCTAssertEqual(board.string(forType: .string), "Find this")
             recipients.append(pid)
             events.append(event.type)
         })
-        XCTAssertTrue(target.insert("Find this"))
+        XCTAssertTrue(target.insertAndWait("Find this"))
         XCTAssertEqual(recipients, [spotlight, spotlight])
         XCTAssertEqual(events, [.keyDown, .keyUp])
     }
@@ -32,10 +49,10 @@ final class DictationTargetTests: XCTestCase {
             let before = board.changeCount
             var owner: pid_t? = start
             let target = try XCTUnwrap(DictationTarget.capture(
-                board: board, allowed: { true }, keyboardOwner: { owner }
+                clipboard: ClipboardWriter { board }, allowed: { true }, keyboardOwner: { owner }
             ) { _, _ in XCTFail("The original owner lost keyboard focus") })
             owner = end
-            XCTAssertFalse(target.insert("Private search"))
+            XCTAssertFalse(target.insertAndWait("Private search"))
             XCTAssertEqual(board.changeCount, before)
         }
     }
@@ -45,9 +62,9 @@ final class DictationTargetTests: XCTestCase {
         defer { board.releaseGlobally() }
         let before = board.changeCount
         let target = try XCTUnwrap(DictationTarget.capture(
-            board: board, allowed: { true }, keyboardOwner: { board.changeCount == before ? 202 : 101 }
+            clipboard: ClipboardWriter { board }, allowed: { true }, keyboardOwner: { board.changeCount == before ? 202 : 101 }
         ) { _, _ in XCTFail("Never fall back to the app beneath Spotlight") })
-        XCTAssertFalse(target.insert("Find this"))
+        XCTAssertFalse(target.insertAndWait("Find this"))
         XCTAssertEqual(board.string(forType: .string), "Find this")
     }
 
@@ -57,7 +74,7 @@ final class DictationTargetTests: XCTestCase {
         let before = board.changeCount
         var allowed = true
         func capture(_ owner: pid_t?) -> DictationTarget? {
-            DictationTarget.capture(board: board, allowed: { allowed }, keyboardOwner: { owner }) {
+            DictationTarget.capture(clipboard: ClipboardWriter { board }, allowed: { allowed }, keyboardOwner: { owner }) {
                 _, _ in XCTFail("Paste must stay blocked")
             }
         }
@@ -67,7 +84,7 @@ final class DictationTargetTests: XCTestCase {
         let target = try XCTUnwrap(capture(101))
         allowed = false
         XCTAssertNil(capture(101))
-        XCTAssertFalse(target.insert("Private search"))
+        XCTAssertFalse(target.insertAndWait("Private search"))
         XCTAssertEqual(board.changeCount, before)
     }
 
@@ -80,10 +97,10 @@ final class DictationTargetTests: XCTestCase {
         })
         XCTAssertTrue(target.isCurrent)
         focused = false
-        XCTAssertFalse(target.insert("stale result"))
+        XCTAssertFalse(target.insertAndWait("stale result"))
         XCTAssertEqual(attempts, 0)
         focused = true
-        XCTAssertFalse(target.insert("declined"))
+        XCTAssertFalse(target.insertAndWait("declined"))
         XCTAssertEqual(attempts, 1)
     }
 
@@ -93,9 +110,9 @@ final class DictationTargetTests: XCTestCase {
             written.append($0)
             return true
         })
-        XCTAssertFalse(target.insert(" \r\t\n"))
-        XCTAssertFalse(target.insert("test\u{1b}"))
-        XCTAssertTrue(target.insert("  Café\t👩🏽‍💻\r\nこんにちは!\n"))
+        XCTAssertFalse(target.insertAndWait(" \r\t\n"))
+        XCTAssertFalse(target.insertAndWait("test\u{1b}"))
+        XCTAssertTrue(target.insertAndWait("  Café\t👩🏽‍💻\r\nこんにちは!\n"))
         XCTAssertEqual(written, ["Café 👩🏽‍💻 こんにちは!"])
     }
 
@@ -104,11 +121,11 @@ final class DictationTargetTests: XCTestCase {
         defer { board.releaseGlobally() }
         var events: [CGEvent] = []
         var pasted: [String?] = []
-        let target = DictationTarget.pasteTarget(board: board, isCurrent: { true }) { event in
+        let target = DictationTarget.pasteTarget(clipboard: ClipboardWriter { board }, isCurrent: { true }) { event in
             events.append(event)
             if event.type == .keyDown { pasted.append(board.string(forType: .string)) }
         }
-        XCTAssertTrue(target.insert("  Café\n☕️   Second phrase.  ", trailingSpace: true))
+        XCTAssertTrue(target.insertAndWait("  Café\n☕️   Second phrase.  ", trailingSpace: true))
         XCTAssertEqual(pasted, ["Café ☕️ Second phrase. "])
         XCTAssertEqual(board.string(forType: .string), "Café ☕️ Second phrase. ")
         XCTAssertEqual(events.map(\.type), [.keyDown, .keyUp])
@@ -123,8 +140,8 @@ final class DictationTargetTests: XCTestCase {
         board.clearContents()
         XCTAssertTrue(board.setString("Previous copy", forType: .string))
         let before = board.changeCount
-        let target = DictationTarget.pasteTarget(board: board, isCurrent: { false }) { _ in XCTFail() }
-        XCTAssertFalse(target.insert("Stale result"))
+        let target = DictationTarget.pasteTarget(clipboard: ClipboardWriter { board }, isCurrent: { false }) { _ in XCTFail() }
+        XCTAssertFalse(target.insertAndWait("Stale result"))
         XCTAssertEqual(board.changeCount, before)
         XCTAssertEqual(board.string(forType: .string), "Previous copy")
     }
@@ -133,10 +150,10 @@ final class DictationTargetTests: XCTestCase {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let before = board.changeCount
-        let target = DictationTarget.pasteTarget(board: board, isCurrent: {
+        let target = DictationTarget.pasteTarget(clipboard: ClipboardWriter { board }, isCurrent: {
             board.changeCount == before
         }) { _ in XCTFail("Never paste into a newly activated app") }
-        XCTAssertFalse(target.insert("Final phrase"))
+        XCTAssertFalse(target.insertAndWait("Final phrase"))
         XCTAssertEqual(board.string(forType: .string), "Final phrase")
     }
 }

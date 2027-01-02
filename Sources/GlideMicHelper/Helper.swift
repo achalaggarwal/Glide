@@ -226,11 +226,9 @@ private final class CaptureSession: NSObject, MicrophoneRequest {
             guard checkClient(), let lifetime = client.beginDiagnostics() else { return }
             let window = MeterWindow(lifetime: lifetime, reloadBluetooth: reloadBluetooth)
             meterWindow = window
-            if window.readerLifetime != nil {
-                // Stop the reader ahead of the child's independent hard deadline.
-                Self.queue.asyncAfter(deadline: .now() + .seconds(MeterWindow.limitSeconds - 1)) { [weak self] in
-                    self?.fail(MeterDiagnostics.Result.expired.message)
-                }
+            // Stop the reader ahead of the child's independent hard deadline.
+            Self.queue.asyncAfter(deadline: .now() + .seconds(MeterWindow.limitSeconds - 1)) { [weak self] in
+                self?.fail(MeterDiagnostics.Result.expired.message)
             }
             if let error = window.start(onEnd: { [weak self] message in
                 Self.queue.async { [weak self] in self?.fail(message) }

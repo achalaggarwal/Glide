@@ -33,6 +33,15 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(GlideApp.versionLabel(info: nil), "Glide (development)")
     }
 
+    private func copy(_ text: String, to board: NSPasteboard) {
+        let done = expectation(description: "Clipboard write")
+        ClipboardWriter { board }.write(text) { success in
+            XCTAssertTrue(success)
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 2)
+    }
+
     @MainActor
     func testCopyWritesOnlyTheSelectedTranscription() throws {
         let board = NSPasteboard.withUniqueName()
@@ -41,7 +50,7 @@ final class SettingsTests: XCTestCase {
         history.record("First sentence.")
         history.record("Second sentence.")
         for entry in history.entries {
-            XCTAssertTrue(TranscriptionList.copy(entry, to: board))
+            copy(entry.text, to: board)
             XCTAssertEqual(board.string(forType: .string), entry.text)
         }
         XCTAssertEqual(history.entries.count, 2)
@@ -50,7 +59,7 @@ final class SettingsTests: XCTestCase {
     func testHelpCopiesAnUnquotedPathForTheOpenAction() throws {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        XCTAssertTrue(GlideHelp.copyMissionControlPath(to: board))
+        copy(GlideHelp.missionControlPath, to: board)
         let path = try XCTUnwrap(board.string(forType: .string))
         XCTAssertEqual(path, "/System/Applications/Mission Control.app")
         XCTAssertEqual(Action.open(path).label, "Mission Control.app")

@@ -57,6 +57,32 @@ enum GlideApp {
         return done.wait(timeout: .now() + timeout) == .success && accepted
     }
 
+    /// Release input synchronously, before AppKit tears down the session. Only
+    /// a microphone hold (including one just released) needs a deferred reply.
+    static func requestQuit(_ model: GlideModel, timeout: TimeInterval = 4,
+                            reply: @escaping () -> Void) -> NSApplication.TerminateReply {
+        let microphone = model.microphone
+        if model.quitting { return microphone.onCleanupFinished == nil ? .terminateNow : .terminateLater }
+        model.suspend(.quitting)
+        guard microphone.cleanupPending else { return .terminateNow }
+
+        // Allow for the helper's three-second reply deadline, but also bound
+        // a stalled local device close. AppKit can be in its modal run loop.
+        let timer = Timer(fire: Date(timeIntervalSinceNow: timeout), interval: 0, repeats: false) { [weak microphone] _ in
+            guard let finish = microphone?.onCleanupFinished else { return }
+            SiriMicrophone.log.error("Timed out waiting for microphone cleanup on quit")
+            finish()
+        }
+        microphone.onCleanupFinished = { [weak microphone] in
+            timer.invalidate()
+            microphone?.onCleanupFinished = nil
+            reply()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .modalPanel)
+        return .terminateLater
+    }
+
     static func main() {
         if CommandLine.arguments.contains("--version") {
             print(versionLabel())
@@ -253,19 +279,23 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
         dictationOverlay?.dismiss()
     }
     @objc private func appChanged(_ event: Notification) { model.changedApplication(event) }
-    @MainActor @objc private func suspend() {
-        model.suspend()
+    @MainActor @objc private func suspend(_ event: Notification) {
+        model.suspend(event.name == NSWorkspace.willSleepNotification ? .sleep : .inactiveSession)
         dictationOverlay?.dismiss()
     }
-    @objc private func resume() { model.resume() }
+    @objc private func resume(_ event: Notification) {
+        model.resume(event.name == NSWorkspace.didWakeNotification ? .sleep : .inactiveSession)
+    }
     @objc private func reconnect() { model.restart() }
 
     @MainActor @objc private func showHelp() {
+        guard !model.quitting else { return }
         helpPanel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
     @MainActor @objc private func showAbout() {
+        guard !model.quitting else { return }
         if let credits = GlideApp.dictationCredits {
             NSApp.orderFrontStandardAboutPanel(options: [.credits: credits])
         } else {
@@ -275,6 +305,7 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     }
 
     @objc private func showSettings() {
+        guard !model.quitting else { return }
         model.windowVisible = true
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
@@ -286,12 +317,21 @@ private final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelega
     func windowDidDeminiaturize(_ notification: Notification) { model.windowVisible = true }
     func applicationDidBecomeActive(_ notification: Notification) { model.checkAccess() }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard !model.quitting else { return false }
         showSettings()
         return true
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        timer?.invalidate()
+        microphoneIndicator?.cancel()
+        dictationOverlay?.dismiss()
+        return GlideApp.requestQuit(model) { sender.reply(toApplicationShouldTerminate: true) }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         timer?.invalidate()
-        model.stop()
+        model.suspend(.quitting)
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import GlideCore
 import GlideMicIPC
 import XCTest
@@ -95,6 +96,22 @@ final class MicrophoneAccessTests: XCTestCase {
         XCTAssertEqual(events, [.failed(MicrophoneAccess.unavailable), .cleanup(true)])
     }
 
+    func testModalCleanupCannotOvertakeFailure() {
+        let service = Service()
+        defer { service.listener.invalidate() }
+        let hold = RemoteVoiceHold(remote: remote, connection: NSXPCConnection(listenerEndpoint: service.listener.endpoint))
+        var events: [MicrophoneEvent] = []
+        hold.start(.meter, reloadBluetooth: false) { event in
+            events.append(event)
+            if case .cleanup = event { CFRunLoopStop(CFRunLoopGetCurrent()) }
+        }
+        let deadline = Date(timeIntervalSinceNow: 2)
+        while events.last != .cleanup(true) && Date() < deadline {
+            _ = RunLoop.main.run(mode: .modalPanel, before: deadline)
+        }
+        XCTAssertEqual(events, [.failed(MicrophoneAccess.unavailable), .cleanup(true)])
+    }
+
     func testReleaseDuringAuthenticationCannotStartALateCapture() {
         let service = Service()
         defer { service.listener.invalidate() }
@@ -127,5 +144,33 @@ final class MicrophoneAccessTests: XCTestCase {
             done.fulfill()
         }
         wait(for: [authenticated, began, ended, done], timeout: 4, enforceOrder: true)
+    }
+
+    func testQuitReceivesHelperReplyInModalLoop() {
+        let service = Service()
+        defer { service.listener.invalidate() }
+        let model = GlideModel(settingsURL: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        model.microphone = SiriMicrophone {
+            RemoteVoiceHold(remote: $0, connection: NSXPCConnection(listenerEndpoint: service.listener.endpoint))
+        }
+        let began = expectation(description: "Capture requested")
+        service.access = { $0(true) }
+        service.onBegin = { began.fulfill() }
+        service.onEnd = {}
+        model.microphone.remoteChanged(remote)
+        model.microphone.edge(down: true, destination: .meter, product: remote.product)
+        wait(for: [began], timeout: 2)
+        var replied = false
+        XCTAssertEqual(GlideApp.requestQuit(model) {
+            replied = true
+            CFRunLoopStop(CFRunLoopGetCurrent())
+        }, .terminateLater)
+        let deadline = Date(timeIntervalSinceNow: 1)
+        while !replied && Date() < deadline {
+            _ = RunLoop.main.run(mode: .modalPanel, before: deadline)
+        }
+        XCTAssertTrue(replied)
+        XCTAssertFalse(model.microphone.cleanupPending)
+        XCTAssertFalse(model.microphone.cleanupFailed)
     }
 }

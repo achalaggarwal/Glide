@@ -62,6 +62,7 @@ struct ShortcutEditor: View {
         .padding(12)
         .background(.background, in: RoundedRectangle(cornerRadius: 10))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.primary.opacity(0.08)))
+        .onReceive(NotificationCenter.default.publisher(for: .glideWillSuspend)) { _ in stop() }
         .onDisappear { stop() }
     }
 

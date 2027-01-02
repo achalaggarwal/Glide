@@ -47,13 +47,13 @@ final class AudioRestart {
 
     // The device listener can disappear when Core Audio exits. Verify the
     // actual input even if the RPC timed out or returned an error.
-    static func waitForInput(available: () -> Bool,
+    static func waitForInput(available: () -> Bool, active: () -> Bool = { true },
                              delay: () async throws -> Void = { try await Task.sleep(for: .milliseconds(500)) }) async -> Bool {
         for _ in 0..<24 {
-            guard !Task.isCancelled else { return false }
+            guard !Task.isCancelled, active() else { return false }
             if available() { return true }
             do { try await delay() } catch { return false }
         }
-        return !Task.isCancelled && available()
+        return !Task.isCancelled && active() && available()
     }
 }

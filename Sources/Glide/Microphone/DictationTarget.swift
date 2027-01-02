@@ -5,26 +5,30 @@ import Carbon.HIToolbox
 /// The application's own Paste command resolves the first responder.
 struct DictationTarget {
     private let check: () -> Bool
-    private let write: (String) -> Bool
+    typealias Write = (String, @escaping () -> Bool, @escaping (Bool) -> Void) -> Void
+    private let write: Write
+    let cancel: () -> Void
 
-    init(isCurrent: @escaping () -> Bool, insert: @escaping (String) -> Bool) {
+    init(isCurrent: @escaping () -> Bool, cancel: @escaping () -> Void = {}, write: @escaping Write) {
         check = isCurrent
-        write = insert
+        self.cancel = cancel
+        self.write = write
     }
 
     var isCurrent: Bool { Thread.isMainThread && check() }
 
-    func insert(_ text: String, trailingSpace: Bool = false) -> Bool {
+    func insert(_ text: String, trailingSpace: Bool = false, active: @escaping () -> Bool = { true },
+                completion: @escaping (Bool) -> Void) {
         let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !line.isEmpty, !line.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }),
-              isCurrent else { return false }
-        return write(line + (trailingSpace ? " " : ""))
+              active(), isCurrent else { completion(false); return }
+        write(line + (trailingSpace ? " " : ""), { active() && self.isCurrent }, completion)
     }
 
     static func capture() -> Self? {
         guard Thread.isMainThread,
               let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier > 0 else { return nil }
-        return capture(board: .general, allowed: {
+        return capture(clipboard: .shared, allowed: {
             !app.isTerminated && NSWorkspace.shared.frontmostApplication == app &&
                 AXIsProcessTrusted() && !IsSecureEventInputEnabled()
         }, keyboardOwner: focusedApplicationPID, post: { event, pid in event.postToPid(pid) })
@@ -48,31 +52,35 @@ struct DictationTarget {
         return pid
     }
 
-    static func capture(board: NSPasteboard, allowed: @escaping () -> Bool,
+    static func capture(clipboard: ClipboardWriter, allowed: @escaping () -> Bool,
                         keyboardOwner: @escaping () -> pid_t?,
                         post: @escaping (CGEvent, pid_t) -> Void) -> Self? {
         guard Thread.isMainThread, allowed(), let pid = keyboardOwner(), pid > 0 else { return nil }
         // Never fall back to the underlying app if the panel closes or focus
         // becomes unavailable during recognition or the clipboard write.
-        return pasteTarget(board: board, isCurrent: { allowed() && keyboardOwner() == pid }) {
+        return pasteTarget(clipboard: clipboard, isCurrent: { allowed() && keyboardOwner() == pid }) {
             post($0, pid)
         }
     }
 
-    static func pasteTarget(board: NSPasteboard, isCurrent: @escaping () -> Bool,
+    static func pasteTarget(clipboard: ClipboardWriter, isCurrent: @escaping () -> Bool,
                             post: @escaping (CGEvent) -> Void) -> Self {
-        Self(isCurrent: isCurrent) { text in
+        let id = UUID()
+        return Self(isCurrent: isCurrent, cancel: { clipboard.cancelPaste(id) }) { text, allowed, completion in
             let key = CGKeyCode(kVK_ANSI_V)
             guard let down = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: true),
-                  let up = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false) else { return false }
+                  let up = CGEvent(keyboardEventSource: nil, virtualKey: key, keyDown: false) else {
+                completion(false)
+                return
+            }
             down.flags = .maskCommand
             up.flags = .maskCommand
-            // Never read or restore an older clipboard over a subsequent Copy.
-            board.prepareForNewContents(with: .currentHostOnly)
-            guard board.setString(text, forType: .string), isCurrent() else { return false }
-            post(down)
-            post(up)
-            return true
+            clipboard.write(text, pasteID: id, allowed: allowed) { written in
+                guard written, allowed() else { completion(false); return }
+                post(down)
+                post(up)
+                completion(true)
+            }
         }
     }
 }
