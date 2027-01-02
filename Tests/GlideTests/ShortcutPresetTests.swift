@@ -1,5 +1,6 @@
 import AppKit
 import GlideCore
+import SwiftUI
 import XCTest
 @testable import Glide
 
@@ -36,6 +37,32 @@ final class ShortcutPresetTests: XCTestCase {
         XCTAssertNil(ShortcutPreset.matching(spotlight.setting(option, down: true)))
         XCTAssertNil(ShortcutPreset.matching(KeyChord(49)))
         XCTAssertNil(ShortcutPreset.matching(KeyChord(103)))
+    }
+
+    @MainActor
+    func testAssignmentEditorFitsEachCustomShortcutIndependently() {
+        _ = NSApplication.shared
+        let folder = URL.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = GlideModel(settingsURL: folder.appending(path: "settings.json"))
+        let preset = Action.key(ShortcutPreset.all[0].chord)
+        let press = Action.key(KeyChord(36))
+        let hold = Action.key(KeyChord(126))
+
+        func height(_ press: Action, _ hold: Action, limit: CGFloat = 566) -> CGFloat {
+            model.config.assign(Assignment(press, hold: hold), to: .tv)
+            let editor = AssignmentEditor(model: model, input: .tv, app: "", maxHeight: limit) {}
+            return NSHostingView(rootView: editor).fittingSize.height
+        }
+
+        let collapsed = height(preset, preset)
+        let pressOnly = height(press, preset)
+        let holdOnly = height(preset, hold)
+        let both = height(press, hold)
+        XCTAssertGreaterThan(pressOnly, collapsed)
+        XCTAssertGreaterThan(holdOnly, collapsed)
+        XCTAssertGreaterThan(both, max(pressOnly, holdOnly))
+        XCTAssertEqual(height(press, hold, limit: collapsed), collapsed, accuracy: 1)
     }
 
     @MainActor

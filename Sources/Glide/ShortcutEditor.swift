@@ -7,7 +7,14 @@ struct ShortcutEditor: View {
     @Binding var recording: Bool
     let save: (KeyChord) -> Void
     @State private var monitor: Any?
-    @State private var editingKeys = false
+    @State private var editingKeys: Bool
+
+    init(chord: KeyChord, recording: Binding<Bool>, save: @escaping (KeyChord) -> Void) {
+        self.chord = chord
+        _recording = recording
+        self.save = save
+        _editingKeys = State(initialValue: ShortcutPreset.matching(chord) == nil)
+    }
 
     private var modifierOnly: Bool { chord.modifier != nil && chord.flags == 0 }
 
@@ -155,7 +162,7 @@ struct ShortcutEditor: View {
             let flags = CGEventFlags(rawValue: UInt64(event.modifierFlags.rawValue))
             if let result = recorder.receive(code: event.keyCode, flags: flags, type: event.type) {
                 save(result)
-                editingKeys = false
+                editingKeys = ShortcutPreset.matching(result) == nil
                 stop()
             }
             return event.type == .keyDown ? nil : event
