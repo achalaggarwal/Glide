@@ -20,7 +20,9 @@ dist/Glide.app/Contents/MacOS/Glide --benchmark
 | `Scripts/build.sh --tinyasr` | `dist/TinyASR/Glide.app` | `Scripts/build.sh --tinyasr --test` |
 | `Scripts/build.sh --without-tinyasr` | `dist/Minimal/Glide.app` | `swift test` |
 
-The explicit `--tinyasr` alias keeps the previous output path. The minimal build includes controls and virtual audio without Rust or speech models. Opening `Package.swift` directly in Xcode also uses the minimal configuration. Quit Glide before replacing a running copy. Automated tests use synthetic input and inspect generated Quartz events in memory. They need no paired remote.
+`Scripts/build.sh` runs `xcodebuild` on Xcode’s `Glide-Package` scheme for Apple silicon and Intel, then assembles and signs the app and its microphone tools. Open `Package.swift` in Xcode and run the `Glide` scheme on My Mac for the minimal configuration. Use the script for a complete app bundle with the installer and speech models.
+
+The explicit `--tinyasr` alias keeps the previous output path. The minimal build includes controls and virtual audio without Rust or speech models. Quit Glide before replacing a running copy. Automated tests use synthetic input and inspect generated Quartz events in memory. They need no paired remote.
 
 The diagnostic checks Accessibility, Input Monitoring, touch framework symbols, matching HID interfaces and remote battery levels without claiming the remote. When the installed helper matches, it also checks access over XPC without starting capture. Run `/Applications/Glide.app/Contents/MacOS/Glide --diagnose` to check the installed client. A terminal process may report a different permission state from the running app. The benchmark constructs events in memory and excludes Bluetooth transport, scheduling and system event delivery.
 

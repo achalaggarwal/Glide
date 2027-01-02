@@ -16,7 +16,6 @@ case "${1:-}" in
 esac
 if [[ -n "$tinyasr" ]]; then
     Scripts/prepare-tinyasr.sh
-    native=(-Xswiftc "-I$tinyasr/include" -Xswiftc -DGLIDE_TINYASR -Xlinker "-L$tinyasr")
 fi
 if [[ "${1:-}" == --test ]]; then
     shift
@@ -26,7 +25,7 @@ if [[ "${1:-}" == --test ]]; then
         afconvert -f WAVE -d LEI16@16000 -c 1 "$tinyasr/test.aiff" "$tinyasr/test.wav"
         say -v Samantha -o "$tinyasr/short.aiff" 'Test two'
         afconvert -f WAVE -d LEI16@16000 -c 1 "$tinyasr/short.aiff" "$tinyasr/short.wav"
-        set -- "${native[@]}" "$@"
+        set -- -Xswiftc "-I$tinyasr/include" -Xswiftc -DGLIDE_TINYASR -Xlinker "-L$tinyasr" "$@"
     fi
     exec swift test "$@"
 fi
@@ -38,15 +37,29 @@ if [[ -z "$identity" && -f .glide-sign-identity ]]; then
 fi
 export GLIDE_SIGN_IDENTITY="${identity:--}"
 
-# Speex embeds __FILE__ in its diagnostics. Map only dependency sources so
-# stripping debug information also leaves no local paths in either slice.
-args=(-c release --arch arm64 --arch x86_64
-      -Xcc "-ffile-prefix-map=$PWD/.build/checkouts=Dependencies")
-if [[ -n "$tinyasr" ]]; then args+=("${native[@]}"); fi
-swift build "${args[@]}"
-bin="$(swift build "${args[@]}" --show-bin-path)"
+# Xcode's package scheme builds both Glide and GlideMicHelper. Sign the
+# assembled bundles below, after embedding their resources and installer.
+derived="$PWD/.build/xcode"
+packages="$PWD/.build/xcode-packages"
+args=(-scheme Glide-Package -configuration Release -destination 'generic/platform=macOS'
+      -derivedDataPath "$derived" -clonedSourcePackagesDirPath "$packages"
+      -disableAutomaticPackageResolution ENABLE_CODE_COVERAGE=NO
+      'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO
+      # Speex includes __FILE__ in diagnostics. Keep checkout paths out of releases.
+      "OTHER_CFLAGS=\$(inherited) \"-ffile-prefix-map=$packages/checkouts=Dependencies\"")
+if [[ -n "$tinyasr" ]]; then
+    args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) GLIDE_TINYASR'
+           "SWIFT_INCLUDE_PATHS=\$(inherited) \"$tinyasr/include\""
+           "LIBRARY_SEARCH_PATHS=\$(inherited) \"$tinyasr\"")
+fi
+xcodebuild -quiet "${args[@]}" build
+bin="$derived/Build/Products/Release"
 # Apple and LLVM lipo parse -verify_arch arguments differently.
 for file in "$bin/Glide" "$bin/GlideMicHelper"; do
+    if otool -arch all -l "$file" | grep 'sectname __llvm_prf' >/dev/null; then
+        echo "Unexpected coverage instrumentation in $file" >&2
+        exit 1
+    fi
     architectures="$(lipo -archs "$file")"
     for arch in arm64 x86_64; do
         [[ " $architectures " == *" $arch "* ]] || { echo "Missing $arch in $file" >&2; exit 1; }
