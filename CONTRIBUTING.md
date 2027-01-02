@@ -2,7 +2,7 @@
 
 ## Working locally
 
-Glide 0.6.0 (build 21) includes TinyASR by default. Install Xcode and stable Rust through [rustup](https://rustup.rs/). The build prefers rustup when available. Install both macOS targets, then run the minimal and TinyASR test suites before building the universal app.
+Glide 0.6.1 (build 22) includes TinyASR by default. Install Xcode and stable Rust through [rustup](https://rustup.rs/). The build prefers rustup when available. Install both macOS targets, then run the minimal and TinyASR test suites before building the universal app.
 
 ```sh
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
