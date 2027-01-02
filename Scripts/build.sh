@@ -3,6 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 022
+source Scripts/signing.sh
+unset GLIDE_RELEASE_TEAM GLIDE_INSTALLER_IDENTITY
 
 # The previous flags remain aliases for the same app and test suite.
 case "${1:-}" in --microphone|--universal) shift ;; esac
@@ -11,6 +13,11 @@ case "${1:-}" in --microphone|--universal) shift ;; esac
 destination="$PWD/dist/Glide.app"
 tinyasr="$PWD/.build/tinyasr"
 case "${1:-}" in
+    --developer-id)
+        [[ $# == 1 ]] || { echo "Use --developer-id on its own." >&2; exit 2; }
+        glide_enable_developer_id
+        destination="$PWD/dist/DeveloperID/Glide.app"
+        shift ;;
     --tinyasr) destination="$PWD/dist/TinyASR/Glide.app"; shift ;;
     --without-tinyasr) tinyasr=""; destination="$PWD/dist/Minimal/Glide.app"; shift ;;
 esac
@@ -29,7 +36,7 @@ if [[ "${1:-}" == --test ]]; then
     fi
     exec swift test "$@"
 fi
-[[ $# == 0 ]] || { echo "Usage: Scripts/build.sh [--without-tinyasr|--tinyasr] [--test [swift test options]]" >&2; exit 2; }
+[[ $# == 0 ]] || { echo "Usage: Scripts/build.sh --developer-id | [--without-tinyasr|--tinyasr] [--test [swift test options]]" >&2; exit 2; }
 
 identity="${GLIDE_SIGN_IDENTITY:-}"
 if [[ -z "$identity" && -f .glide-sign-identity ]]; then
@@ -75,11 +82,13 @@ swift Scripts/Icon.swift "$icons"
 iconutil -c icns "$icons" -o "$app/Contents/Resources/AppIcon.icns"
 info="$app/Contents/Info.plist"
 cp Resources/Info.plist "$info"
-bundle_id="${GLIDE_BUNDLE_ID:-}"
-if [[ -z "$bundle_id" && -f .glide-bundle-id ]]; then bundle_id="$(<.glide-bundle-id)"; fi
-if [[ -n "$bundle_id" ]]; then
-    [[ "$bundle_id" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "Invalid .glide-bundle-id" >&2; exit 1; }
-    plutil -replace CFBundleIdentifier -string "$bundle_id" "$info"
+if [[ -z "${GLIDE_RELEASE_TEAM:-}" ]]; then
+    bundle_id="${GLIDE_BUNDLE_ID:-}"
+    if [[ -z "$bundle_id" && -f .glide-bundle-id ]]; then bundle_id="$(<.glide-bundle-id)"; fi
+    if [[ -n "$bundle_id" ]]; then
+        [[ "$bundle_id" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "Invalid .glide-bundle-id" >&2; exit 1; }
+        plutil -replace CFBundleIdentifier -string "$bundle_id" "$info"
+    fi
 fi
 plutil -lint "$info"
 install -m 644 LICENSE Resources/Speex-LICENSE.txt "$app/Contents/Resources/"
@@ -93,7 +102,7 @@ fi
 install -m 755 "$bin/Glide" "$app/Contents/MacOS/Glide"
 /usr/bin/strip -S "$app/Contents/MacOS/Glide"
 /bin/bash Microphone/Installer/build-removal.sh "$app" "$stage/removal"
-codesign --force --options runtime --timestamp=none --sign "$GLIDE_SIGN_IDENTITY" "$app"
+glide_sign_code "$app"
 codesign --verify --strict --all-architectures "$app"
 Scripts/build-microphone.sh "$output" "$bin"
 
@@ -104,7 +113,7 @@ installer="$app/Contents/Resources/Glide.pkg"
 mv "$output/Glide.pkg" "$installer"
 digest="$(shasum -a 256 "$installer" | awk '{print $1}')"
 plutil -insert GlideInstallerSHA256 -string "$digest" "$info"
-codesign --force --options runtime --timestamp=none --sign "$GLIDE_SIGN_IDENTITY" "$app"
+glide_sign_code "$app"
 codesign --verify --strict --all-architectures "$app"
 "$app/Contents/MacOS/Glide" --verify-setup
 

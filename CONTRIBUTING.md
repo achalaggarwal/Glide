@@ -57,6 +57,12 @@ Run `security find-identity -v -p codesigning` to list usable identities. To use
 
 The default bundle identifier is `local.glide.remote`. An existing checkout can keep its old identifier by placing it in `.glide-bundle-id`. Set `GLIDE_BUNDLE_ID` to override it for one build. Both local files are ignored by Git and excluded from source archives. Neither file needs a private key or password.
 
+## Developer ID
+
+Use a Mac with one valid [Developer ID Application and Developer ID Installer](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) identity for the same team in Keychain. Set `GLIDE_DEVELOPER_ID_TEAM` to the team's ten-character ID. Run `Scripts/build.sh --developer-id` to build `dist/DeveloperID/Glide.app` locally with Xcode. It uses `local.glide.remote`, ignores local overrides, timestamps the signed code and signs the install, reinstall and removal packages before recording their hashes. This command does not submit the app to Apple.
+
+For a downloadable release, store a profile for the same team once using `xcrun notarytool store-credentials`. From a clean checkout with `GLIDE_DEVELOPER_ID_TEAM` set, run `Scripts/source-release.sh --notarize PROFILE`, replacing `PROFILE` with that Keychain profile name. The script builds from HEAD, submits the verified binary ZIP to [Apple’s notary service](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow), staples the ticket to Glide and checks the repackaged app with Gatekeeper. It writes the ZIPs and checksums to `dist/DeveloperID/`. Nothing is published.
+
 ## Code map
 
 - [GlideCore](Sources/GlideCore) translates button reports and touch samples into actions. Keep timing and gesture decisions testable independently of macOS.
@@ -112,7 +118,7 @@ The build embeds an administrator-only removal package in the client before sign
 
 The [postinstall script](Microphone/Installer/postinstall) waits for launchd to remove the old job, registers the replacement and verifies its presence. Setup checks the running client’s access over XPC. Each capture checks its own connection before sending `begin`. After `begin`, only a positive cleanup reply from that connection can clear the hold.
 
-Use the versioned `-macOS.zip` and `-source.zip` files in `dist/` and their matching SHA-256 checksums. Review the source, commit metadata and screenshots for personal data before publishing. Use generic sRGB for screenshots to avoid embedding display hardware profiles. Release builds use the default bundle identifier and an ad hoc signature.
+Use the versioned `-macOS.zip` and `-source.zip` files and matching SHA-256 checksums from the [Developer ID](#developer-id) run in `dist/DeveloperID/`. The default CI run creates an ad hoc test build in `dist/`. Review the source, commit metadata and screenshots for personal data before publishing. Use generic sRGB for screenshots to avoid embedding display hardware profiles.
 
 Once the release is public, download the published macOS ZIP and compare it with the tested archive. Update both README download links, release notes and checksums. Update `version` and `sha256` in `Casks/glide.rb` together using that ZIP’s SHA-256. The tap follows `main`, so publish the cask update only after the download works. Test the [Homebrew commands](README.md#homebrew) on a clean Mac and verify the app version before uninstalling. Keep microphone installation and removal in Glide so cask upgrades preserve the optional audio components.
 

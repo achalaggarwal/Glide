@@ -2,6 +2,7 @@
 # Seal the removal package into both the downloaded and the installed client
 # before computing the two client hashes trusted by the audio helper.
 set -euo pipefail
+source Scripts/signing.sh
 base="$PWD/Microphone/Installer"
 app="$1"
 stage="$2"
@@ -12,7 +13,7 @@ mkdir -p "$scripts" "$stage/resources"
 xcrun clang "${flags[@]}" "$base/RemoveMicrophoneTests.c" -o "$stage/RemoveMicrophoneTests"
 (cd "$stage" && ./RemoveMicrophoneTests)
 xcrun clang "${flags[@]}" -arch arm64 -arch x86_64 "$base/RemoveMicrophone.c" -o "$scripts/RemoveMicrophone"
-codesign --force --options runtime --timestamp=none --sign "${GLIDE_SIGN_IDENTITY:--}" "$scripts/RemoveMicrophone"
+glide_sign_code "$scripts/RemoveMicrophone"
 cat > "$scripts/postinstall" <<'POSTINSTALL'
 #!/bin/sh -p
 set -eu
@@ -36,7 +37,7 @@ cat > "$stage/Distribution" <<EOF_DIST
 </installer-gui-script>
 EOF_DIST
 target="$app/Contents/Resources/Uninstall Glide Microphone.pkg"
-productbuild --distribution "$stage/Distribution" --resources "$stage/resources" --package-path "$stage" "$target"
+glide_build_product "$target" --distribution "$stage/Distribution" --resources "$stage/resources" --package-path "$stage"
 pkgutil --expand-full "$target" "$stage/verify"
 expanded="$stage/verify/Removal.pkg"
 test ! -e "$expanded/Payload"

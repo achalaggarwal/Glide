@@ -2,6 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 umask 022
+source Scripts/signing.sh
 
 # Called with the freshly signed universal app.
 [[ $# == 2 ]] || { echo "Use Scripts/build.sh" >&2; exit 2; }
@@ -16,7 +17,6 @@ if [[ ! "$client" =~ ^[A-Za-z0-9.-]+$ ]]; then
     exit 1
 fi
 source_dir="$PWD/Microphone/Installer"
-identity="${GLIDE_SIGN_IDENTITY:--}"
 
 # Each signed slice has a distinct CDHash. Pin both after the final signing pass.
 client_hash() {
@@ -44,7 +44,7 @@ chmod 1755 "$root/Library/PrivilegedHelperTools"
 
 install -m 755 "$bin/GlideMicHelper" "$root$tools/GlideMicHelper"
 /usr/bin/strip -S "$root$tools/GlideMicHelper"
-codesign --force --options runtime --timestamp=none --identifier "$label" --sign "$identity" "$root$tools/GlideMicHelper"
+glide_sign_code "$root$tools/GlideMicHelper" --identifier "$label"
 codesign --verify --strict --all-architectures "$root$tools/GlideMicHelper"
 cat > "$plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -82,7 +82,7 @@ build_package() {
     flags+=("-DGLIDE_APP_ID=\"$client\"" "-DGLIDE_APP_ARM_HASH=\"$arm_hash\"" "-DGLIDE_APP_INTEL_HASH=\"$intel_hash\"")
     xcrun clang "${flags[@]}" -framework CoreFoundation -framework Security \
         "$source_dir/InstallPacketLogger.c" -o "$scripts/InstallPacketLogger"
-    codesign --force --options runtime --timestamp=none --sign "$identity" "$scripts/InstallPacketLogger"
+    glide_sign_code "$scripts/InstallPacketLogger"
     codesign --verify --strict --all-architectures "$scripts/InstallPacketLogger"
     pkgbuild --identifier "$identifier" --version 1 --install-location / --ownership recommended \
         --root "$root" --scripts "$scripts" "$@" "$stage/$name.pkg"
@@ -160,8 +160,8 @@ build_product() {
     $setup_file
 </installer-gui-script>
 EOF
-    productbuild --distribution "$stage/Distribution" --resources "$stage/resources" \
-        --package-path "$stage" "$destination"
+    glide_build_product "$destination" --distribution "$stage/Distribution" --resources "$stage/resources" \
+        --package-path "$stage"
     pkgutil --expand-full "$destination" "$check"
     cmp "$check/Resources/Welcome.html" "$source_dir/Welcome.html"
     cmp "$check/Resources/Finish.html" "$source_dir/Finish.html"
@@ -195,7 +195,7 @@ info_hash="$(file_hash "$manifest")"
 xcrun clang -Wall -Wextra -Werror -O2 -std=c11 -mmacosx-version-min=14.0 -arch arm64 -arch x86_64 \
     "-DGLIDE_SETUP_HASH=\"$setup_hash\"" "-DGLIDE_SETUP_INFO_HASH=\"$info_hash\"" \
     "$source_dir/CheckSetupCache.c" -o "$setup_scripts/CheckSetupCache"
-codesign --force --options runtime --timestamp=none --sign "$identity" "$setup_scripts/CheckSetupCache"
+glide_sign_code "$setup_scripts/CheckSetupCache"
 for phase in preinstall postinstall; do
     cat > "$setup_scripts/$phase" <<EOF
 #!/bin/sh -p

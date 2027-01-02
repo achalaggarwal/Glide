@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source Scripts/signing.sh
 
 source_dir=Microphone/Driver
 output="${1:-$PWD/.build}"
@@ -24,7 +25,7 @@ architectures="$(lipo -archs "$executable")"
 for arch in arm64 x86_64; do
     [[ " $architectures " == *" $arch "* ]] || { echo "Missing $arch in $executable" >&2; exit 1; }
 done
-codesign --force --sign "${GLIDE_SIGN_IDENTITY:--}" "$bundle"
+glide_sign_code "$bundle"
 codesign --verify --strict --all-architectures "$bundle"
 
 # Load the built bundle in a private process using a mock host. Never touch HAL.
