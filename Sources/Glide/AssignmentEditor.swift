@@ -6,6 +6,7 @@ struct AssignmentEditor: View {
     @ObservedObject var model: GlideModel
     let input: Control
     let app: String
+    let maxHeight: CGFloat
     let showMicrophoneSetup: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var draft: Assignment
@@ -14,11 +15,12 @@ struct AssignmentEditor: View {
     private let hasClickpad: Bool
     @State private var restoreMapping = false
 
-    init(model: GlideModel, input: Control, app: String, showMicrophoneSetup: @escaping () -> Void) {
+    init(model: GlideModel, input: Control, app: String, maxHeight: CGFloat, showMicrophoneSetup: @escaping () -> Void) {
         self.showMicrophoneSetup = showMicrophoneSetup
         self.model = model
         self.input = input
         self.app = app
+        self.maxHeight = maxHeight
         self.hasClickpad = model.hasClickpad
         _draft = State(initialValue: model.assignment(input, app: app))
     }
@@ -40,14 +42,7 @@ struct AssignmentEditor: View {
                     .disabled(!canSave)
                 }
             }
-            ActionPicker(title: input.isSwipe ? "Action" : "Press", value: $draft.press, recording: $recording)
-            if !input.isSwipe {
-                Divider()
-                ActionPicker(title: "Hold", value: $draft.hold, recording: $recording)
-                if draft.hold == .none && draft.press.canRepeat {
-                    Toggle("Repeat while held", isOn: $draft.repeats)
-                }
-            }
+            actions
             Divider()
             HStack {
                 Button(app.isEmpty ? "Restore Default" : "Use All Apps", action: restore)
@@ -65,6 +60,9 @@ struct AssignmentEditor: View {
         }
         .padding(20)
         .frame(width: 460)
+        // Fit both editors at their natural height until the actions need to scroll.
+        .frame(maxHeight: maxHeight)
+        .fixedSize(horizontal: false, vertical: true)
         .onAppear { model.editing = true }
         .onDisappear { model.editing = false }
         .alert("Assign the Power button?", isPresented: $confirmPower) {
@@ -73,6 +71,25 @@ struct AssignmentEditor: View {
         } message: {
             Text("macOS may also put your Mac to sleep when you press Power.")
         }
+    }
+
+    private var actions: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                ActionPicker(title: input.isSwipe ? "Action" : "Press", value: $draft.press, recording: $recording)
+                if !input.isSwipe {
+                    Divider()
+                    ActionPicker(title: "Hold", value: $draft.hold, recording: $recording)
+                    if draft.hold == .none && draft.press.canRepeat {
+                        Toggle("Repeat while held", isOn: $draft.repeats)
+                    }
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            // Restoring Siri replaces the draft, including its disclosure defaults.
+            .id(restoreMapping)
+        }
+        .scrollBounceBehavior(.basedOnSize)
     }
 
     private func restore() {
@@ -169,6 +186,7 @@ private struct ActionPicker: View {
             switch value {
             case .key(let chord):
                 ShortcutEditor(chord: chord, recording: $recording) { value = .key($0) }
+                    .id(value.kind)
             case .mouse(let button):
                 Picker("Button", selection: Binding(get: { button }, set: { value = .mouse($0) })) {
                     ForEach(MouseButton.allCases, id: \.self) { Text($0.label).tag($0) }

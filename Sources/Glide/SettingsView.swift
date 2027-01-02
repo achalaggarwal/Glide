@@ -18,6 +18,7 @@ enum SectionTab: String, CaseIterable {
 }
 
 struct SettingsView: View {
+    private static let height: CGFloat = 566
     @ObservedObject var model: GlideModel
     @State private var section: SectionTab
     @State private var launch: MicrophoneLaunch
@@ -51,7 +52,7 @@ struct SettingsView: View {
                     showClickpad = input == .click || input.isRing
                     edit(input)
                 }
-                .frame(width: 235, height: 566)
+                .frame(width: 235, height: Self.height)
                 .offset(y: model.product == nil ? -5 : 7)
                 if model.product == nil {
                     Picker("Siri Remote generation", selection: $model.previewGeneration) {
@@ -95,9 +96,9 @@ struct SettingsView: View {
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 24)
-            .frame(width: 487, height: 566)
+            .frame(width: 487, height: Self.height)
         }
-        .frame(width: 722, height: 566)
+        .frame(width: 722, height: Self.height)
         .background(Color(nsColor: .windowBackgroundColor))
         .ignoresSafeArea()
         .onChange(of: section) { _, selection in
@@ -116,7 +117,10 @@ struct SettingsView: View {
             showClickpad = false
         }
         .sheet(item: $editor) { input in
-            AssignmentEditor(model: model, input: input, app: app) { section = .microphone }
+            let available = NSScreen.main?.visibleFrame.height ?? .infinity
+            AssignmentEditor(model: model, input: input, app: app, maxHeight: min(Self.height, available - 40)) {
+                section = .microphone
+            }
         }
         .sheet(isPresented: $pairing) {
             PairRemoteView(model: model, testButtons: { section = .test }) {

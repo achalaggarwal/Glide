@@ -3,6 +3,18 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+output="$PWD/dist"
+notary_profile=""
+if [[ $# != 0 ]]; then
+    if [[ $# != 2 || "$1" != --notarize || -z "${2:-}" ]]; then
+        echo "Usage: Scripts/source-release.sh [--notarize KEYCHAIN_PROFILE]" >&2
+        exit 2
+    fi
+    : "${GLIDE_DEVELOPER_ID_TEAM:?Set the Apple team ID for distribution}"
+    notary_profile="$2"
+    output="$output/DeveloperID"
+fi
+
 commit=$(git rev-parse --verify HEAD)
 git diff --quiet "$commit" -- || { echo "Commit your changes before packaging." >&2; exit 1; }
 version=$(git show "$commit:Resources/Info.plist" | plutil -extract CFBundleShortVersionString raw -o - -)
@@ -10,7 +22,7 @@ version=$(git show "$commit:Resources/Info.plist" | plutil -extract CFBundleShor
 name="Glide-$version"
 archive="$name-source.zip"
 binary="$name-macOS.zip"
-mkdir -p .build dist
+mkdir -p .build "$output"
 stage="$(mktemp -d "$PWD/.build/GlideSource.XXXXXXXX")"
 trap '/bin/rm -rf "$stage"' EXIT
 
@@ -19,7 +31,7 @@ trap '/bin/rm -rf "$stage"' EXIT
 TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --format=%cI "$commit")" \
     -o "$stage/$archive" "$commit^{tree}" -- \
     .gitattributes .gitignore .github/workflows/check.yml LICENSE README.md CONTRIBUTING.md \
-    Package.swift Package.resolved Resources/Info.plist Scripts/Icon.swift Scripts/build.sh Scripts/source-release.sh \
+    Package.swift Package.resolved Resources/Info.plist Scripts/Icon.swift Scripts/build.sh Scripts/signing.sh Scripts/source-release.sh \
     Sources/Glide Sources/GlideCore Sources/TouchBridge Tests/GlideTests Tests/GlideCoreTests \
     Resources/Speex-LICENSE.txt Resources/Silero-LICENSE.txt Resources/TinyASR-Credits.txt Scripts/prepare-tinyasr.sh \
     Scripts/build-microphone.sh Scripts/build-mic-driver.sh Sources/GlideMicHelper \
@@ -44,7 +56,12 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
     unset GLIDE_SIGN_IDENTITY GLIDE_BUNDLE_ID
     swift test
     ./Scripts/build.sh --test
-    ./Scripts/build.sh
+    if [[ -n "$notary_profile" ]]; then
+        ./Scripts/build.sh --developer-id
+        mv dist/DeveloperID/Glide.app dist/Glide.app
+    else
+        ./Scripts/build.sh
+    fi
     codesign --verify --strict dist/Glide.app
     cmp LICENSE dist/Glide.app/Contents/Resources/LICENSE
     test "$(plutil -extract CFBundleShortVersionString raw dist/Glide.app/Contents/Info.plist)" = "$version"
@@ -131,6 +148,27 @@ TZ=UTC git archive --format=zip --prefix="$name/" --mtime="$(git show -s --forma
         exit 1
     fi
     "$executable" --benchmark
+    if [[ -n "$notary_profile" ]]; then
+        # Submit only the verified binary. Stapling inner packages would
+        # invalidate the digests sealed into the app and setup cache.
+        xcrun notarytool submit "$binary" --keychain-profile "$notary_profile" \
+            --wait --output-format json | tee notarization.json
+        if [[ "$(plutil -extract status raw notarization.json)" != Accepted ]]; then
+            echo "Apple did not accept the submission. Check the submission ID with xcrun notarytool log." >&2
+            exit 1
+        fi
+        xcrun stapler staple Glide.app
+        mkdir stapled
+        ditto -c -k --keepParent Glide.app "stapled/$binary"
+        cd stapled
+        ditto -x -k "$binary" .
+        xcrun stapler validate Glide.app
+        codesign --verify --strict --all-architectures Glide.app
+        spctl --assess --type execute --verbose=2 Glide.app
+        Glide.app/Contents/MacOS/Glide --verify-setup
+        shasum -a 256 "$binary" > "$binary.sha256"
+        mv "$binary" "$binary.sha256" "$stage/"
+    fi
 )
-mv "$stage/$archive" "$stage/$archive.sha256" "$stage/$binary" "$stage/$binary.sha256" dist/
-printf 'Verified dist/%s and dist/%s\n' "$archive" "$binary"
+mv "$stage/$archive" "$stage/$archive.sha256" "$stage/$binary" "$stage/$binary.sha256" "$output/"
+printf 'Verified %s/%s and %s/%s\n' "$output" "$archive" "$output" "$binary"
